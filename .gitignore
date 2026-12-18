@@ -6,7 +6,6 @@ __pycache__/
 # Virtual environments
 .venv/
 venv/
-UGR-MINDVOICE
 env/
 
 # Jupyter

@@ -1,0 +1,6 @@
+HIDDEN — auto onsets / residuals vs E=0.1745+0.9999952*A
+Clip 1        CLO: event_E=22.822  auto_A=22.629  resid=+18.4 ms
+Clip 2         JI: event_E=121.834  auto_A=121.434  resid=+226.1 ms
+Clip 3         BA: event_E=2274.970  auto_A=2274.769  resid=+37.7 ms
+Clip 4       arpa: event_E=5957.120  auto_A=5956.981  resid=-6.7 ms
+Clip 5    gatulón: event_E=6011.170  auto_A=6011.017  resid=+7.0 ms
