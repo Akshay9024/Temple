@@ -8,12 +8,11 @@ __pycache__/
 *ipynb
 venv/
 env/
-
+Assignment_ DetectIntent-to-SpeakfromEEG.md
 # Jupyter
 .ipynb_checkpoints/
 CLAUDE.md
-*.md
-
+graphify-out
 # Test and lint caches
 .pytest_cache/
 .mypy_cache/
