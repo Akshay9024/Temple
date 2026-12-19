@@ -113,12 +113,20 @@ def worker(args):
     empty = elig <= 0
     tot = int(nh.sum()); contam_win = int((nh & (non > on_r)).sum()); contam_alarm = int((nh & (nnear >= on_r)).sum())
 
-    # ---------- Experiment B2 — equal-opportunity matched control (reuse h=250 pairs) ----------
+    # ---------- Experiment B2/B3 — equal-opportunity matched controls (reuse h=250 pairs) ----------
+    # B2: interval ends at cue-relative RT_fast (slow interval [RT_f-0.5,RT_f) OVERLAPS slow's own [-0.5,0) positive).
+    # B3: interval [RT_f-0.5, RT_f-0.25) for both -> 250 ms, and slow interval ends >=250 ms before slow onset (zero overlap).
     eqop = []
     for f, sl in match_pairs(tr, 0.250):
-        fe = f[2]; se = sl[1] + f[3]                  # fast real window end; slow at identical cue-relative offset
+        fe = f[2]; se = sl[1] + f[3]                  # B2 ends (fast=onset_f; slow at identical cue-relative offset)
         fd = int(((A >= fe - 0.5) & (A < fe)).any()); sd = int(((A >= se - 0.5) & (A < se)).any())
-        eqop.append(dict(sub=sub, pair=len(eqop), fast_det=fd, slow_det=sd, se_pre_onset=bool(se <= sl[2])))
+        f3 = f[1] + f[3] - 0.25; s3 = sl[1] + f[3] - 0.25           # B3 ends ([RT_f-0.5, RT_f-0.25))
+        assert abs((f3 - (f3 - 0.25)) - 0.25) < 1e-9                 # equal 250 ms duration
+        assert s3 <= sl[2] - 0.5 + 1e-9                              # slow B3 interval ends <= slow positive start (zero overlap)
+        fd3 = int(((A >= f3 - 0.25) & (A < f3)).any()); sd3 = int(((A >= s3 - 0.25) & (A < s3)).any())
+        eqop.append(dict(sub=sub, pair=len(eqop), rt_fast=f[3], rt_slow=sl[3], rt_gap=sl[3] - f[3],
+                         fast_det=fd, slow_det=sd, se_overlaps_slow_pos=bool(se > sl[2] - 0.5),
+                         fast_det3=fd3, slow_det3=sd3, s3_nonoverlap=bool(s3 <= sl[2] - 0.5)))
     return dict(sub=sub, n_trials=nT, n_alarms=int(len(alarms)), obs_hits=int(obs_hit.sum()), obs_hits100=int(obs_warn.sum()),
                 null=null, nullw=nullw, nullv=nullv, nullvw=nullvw,
                 elig_mean=float(elig[~empty].mean()) if (~empty).any() else 0.0, elig_full=float((elig >= 0.4999).mean()),
@@ -206,17 +214,26 @@ def report():
 
     if (RES / "phase6a_expB2_eqop.csv").exists():
         E = pd.read_csv(RES / "phase6a_expB2_eqop.csv")
-        print("\n#### Experiment B2 — EQUAL-OPPORTUNITY matched control (identical cue-relative 500ms intervals, both pre-onset) ####")
-        assert E.se_pre_onset.all(), "slow interval must end before slow onset"
-        c = np.where(E.fast_det > E.slow_det, 1.0, np.where(E.fast_det == E.slow_det, 0.5, 0.0))
-        per = pd.Series(c, index=E["sub"]).groupby(level=0).mean()
-        bs = [per.loc[rng.choice(per.index.values, len(per), True)].mean() for _ in range(2000)]
-        both = int((E.fast_det & E.slow_det).sum()); fo = int((E.fast_det & ~E.slow_det.astype(bool)).sum())
-        so = int((~E.fast_det.astype(bool) & E.slow_det).sum()); ne = int((~E.fast_det.astype(bool) & ~E.slow_det.astype(bool)).sum())
-        print(f"  pairs={len(E)} subs={per.size} | fast-only={fo} slow-only={so} both={both} neither={ne}")
-        print(f"  concordance pooled={c.mean():.3f} macro={per.mean():.3f} [95%CI {np.percentile(bs,2.5):.3f},{np.percentile(bs,97.5):.3f}]")
-        print(f"  estimand: P(fire@imminent) - P(fire@matched-later) with cue-elapsed time & window length held equal;")
-        print(f"  0.5 = no speech-proximity effect. {fo+so} informative (discordant) pairs -> {'under' if fo+so<10 else ''}powered; descriptive.")
+        print(f"\n  h=250 pair RT gaps (RT_slow-RT_fast): [{E.rt_gap.min()*1000:.1f}, {E.rt_gap.max()*1000:.1f}] ms "
+              f"(all <500 -> in B2 the slow interval overlaps the slow trial's own [-500,0) positive: {int(E.se_overlaps_slow_pos.sum())}/{len(E)})")
+
+        def eqop_block(fcol, scol, title, nonoverlap_col=None):
+            if nonoverlap_col is not None:
+                assert E[nonoverlap_col].all(), "B3 slow interval must not overlap slow's own positive"
+            c = np.where(E[fcol] > E[scol], 1.0, np.where(E[fcol] == E[scol], 0.5, 0.0))
+            per = pd.Series(c, index=E["sub"]).groupby(level=0).mean()
+            bs = [per.loc[rng.choice(per.index.values, len(per), True)].mean() for _ in range(2000)]
+            both = int((E[fcol] & E[scol]).sum()); fo = int((E[fcol] & ~E[scol].astype(bool)).sum())
+            so = int((~E[fcol].astype(bool) & E[scol]).sum()); ne = int((~E[fcol].astype(bool) & ~E[scol].astype(bool)).sum())
+            print(f"  {title}")
+            print(f"    pairs={len(E)} subs={per.size} | fast-only={fo} slow-only={so} both={both} neither={ne} | informative={fo+so}")
+            print(f"    concordance pooled={c.mean():.3f} macro={per.mean():.3f} [95%CI {np.percentile(bs,2.5):.3f},{np.percentile(bs,97.5):.3f}] "
+                  f"| paired firing-rate diff fast-slow={E[fcol].mean()-E[scol].mean():+.3f}")
+        print("\n#### Experiment B2 — equal-opportunity control, interval [RT_fast-500, RT_fast) (slow OVERLAPS own positive — descriptive) ####")
+        eqop_block("fast_det", "slow_det", "B2 (ends at RT_fast):")
+        print("\n#### Experiment B3 — equal-opportunity control, interval [RT_fast-500, RT_fast-250) (250ms, slow NON-overlapping) ####")
+        eqop_block("fast_det3", "slow_det3", "B3 (ends at RT_fast-250):", nonoverlap_col="s3_nonoverlap")
+        print("    estimand: P(fire|imminent)-P(fire|matched-later), cue-elapsed time & 250ms window held equal; 0.5=no effect. Descriptive (underpowered).")
 
 
 if __name__ == "__main__":

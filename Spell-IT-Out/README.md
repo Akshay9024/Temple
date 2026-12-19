@@ -5,10 +5,13 @@ OpenNeuro **ds008968 v1.1.0**, 25 participants, overt sentence-repetition task,
 61 EEG + 1 EOG @ 2048 Hz, reference CPz, ground AFz.
 
 ## Status
-Phases 1–6A complete and reported in `FINDINGS.md` (incl. the Phase 6A.1 corrections §10.1).
-Phase 5/5B = continuous pseudo-online replay + scoring audit; Phase 6A = cue-matched speech-timing
-validation. Phase 6B not started. All analyses exploratory on held-out run 3; see §10.1 for the
-one corrected target-run-3 leak (Strategy-C λ) and the sub-16/25 data-quality audit.
+Phases 1–6B complete and reported in `FINDINGS.md` (incl. Phase 6A.1 §10.1 and Phase 6A.2 §10.2).
+Phase 5/5B = continuous replay + scoring audit; Phase 6A = cue-matched validation; Phase 6B = horizon-specific
+(advance-warning) training, supplementary to the assignment's −500→0 ms task. All run-3 analyses are
+**exploratory** (not a pre-registered confirmatory test). **Integrity note (§10.2):** a stale sub-16/25
+feature cache (earlier partial download + resumable-skip) was found and corrected (stale copies kept as
+`features/*_p2.csv.stale` / `*_p5.csv.stale`); all 25 caches now verify bit-identical to the current raw, and
+affected analyses (Ph 4B/4C/5B/6A/6B) were regenerated. One corrected target-run-3 leak (Strategy-C λ, §10.1(4)).
 
 ## Folder map
 ```
@@ -23,7 +26,8 @@ Spell-IT-Out/
     phase4c_audit.py / phase4c_sub1625.py / phase4c_nested.py (6A.1 nested-λ Strategy C)
     phase5_replay.py / phase5_report.py / phase5b_core.py / phase5b_part1.py / phase5b_report.py
     phase5b_run.py / phase5b_audit.py (5B scoring audit: part1/rescore/report/oof modes)
-    phase6a.py (cue-matched Exp A/B/B2) / phase6a1_dq.py (data-quality audit)
+    phase6a.py (cue-matched Exp A/B/B2/B3) / phase6a1_dq.py (data-quality audit)
+    phase6a2_integrity.py (cache-integrity: cache/cache_all/fix/dq2) / phase6b.py (horizon-specific A vs B)
   results/          figures + small CSVs/logs produced by the scripts
     spell_psd.png, spell_onset_trials.png            (feasibility)
     verify_run3_predictions.csv                      (Phase-1 verify)
@@ -31,6 +35,7 @@ Spell-IT-Out/
     analysis_results.txt, verify_log.csv, partA_feature_diag.csv (Phase 4 / audit)
     phase5b_* (5B audit: results, part1, oof_curves, audit_rescore/warns)
     phase6a_expA_pairs / phase6a_expB_null / phase6a_expB2_eqop / phase4c_nested / phase6a1_dq_channels (Phase 6A/6A.1)
+    phase6a2_saturation / phase6b_pairs / phase6b_provenance (Phase 6A.2 / 6B)
 ```
 
 ## Raw data (not in repo)
