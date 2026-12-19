@@ -12,7 +12,8 @@ Phase 5/5B = continuous replay + scoring audit; Phase 6A = cue-matched validatio
 feature cache (earlier partial download + resumable-skip) was found and corrected (stale copies kept as
 `features/*_p2.csv.stale` / `*_p5.csv.stale`); all 25 p2+p5 caches now verify against current raw (unique keys,
 exact f0–f39 columns, finite features, and cached-vs-regenerated label/cue_occurred/sentence/rt/prep_orig/
-prep_corr/lastlw_dur values; feature max|Δ|≈1e-14; `results/verify_log.csv`), and affected analyses (Ph
+prep_corr/lastlw_dur values; feature max|Δ|≈1e-14; `results/verify_log.csv`; a failed check sets `status` to
+FAIL and `phase4_extract.py verify` then exits nonzero), and affected analyses (Ph
 4B/4C/5B/6A/6B) were regenerated. The extractor's import-time scratchpad-URL dependency is removed and it now
 re-extracts when any extraction input (raw, headers, events) is newer than the cache.
 **Phase 6B.1 audit (§10.3):** the Phase-6A/6B macro values were driven by four single-pair participants; the

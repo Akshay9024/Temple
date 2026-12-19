@@ -108,7 +108,8 @@ print(FD.round(3).to_string(index=False))
 print("\n  ranges across participants: slow_absamp [{:.1f},{:.1f}] logmu [{:.2f},{:.2f}] medRT [{:.0f},{:.0f}]ms".format(
     FD.slow_absamp.min(), FD.slow_absamp.max(), FD.logmu.min(), FD.logmu.max(), FD.medRT.min()*1000, FD.medRT.max()*1000))
 for c in ["slow_absamp", "feat_var", "logmu", "logbeta", "medRT", "within"]:
-    r = np.corrcoef(FD[c], FD.loso)[0, 1]
-    print(f"  corr({c}, LOSO AUROC) = {r:+.2f}")
+    x = FD[c].to_numpy(float); y = FD.loso.to_numpy(float); ok = np.isfinite(x) & np.isfinite(y)   # pairwise finite (sub-01 has no LOSO)
+    r = np.corrcoef(x[ok], y[ok])[0, 1] if ok.sum() > 2 else np.nan
+    print(f"  corr({c}, LOSO AUROC) = {r:+.2f}  (Pearson, pairwise-finite n={int(ok.sum())}; exploratory, no multiplicity adjustment)")
 FD.to_csv("/Volumes/Ak_T7/Temple/data/spellitout/phase4/partA_feature_diag.csv", index=False)
 print("[saved partA_feature_diag.csv]")

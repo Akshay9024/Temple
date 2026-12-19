@@ -165,58 +165,91 @@ def run():
     report()
 
 
+MN = ["4ch", "2ch", "EOG"]; MPAIRS = [("4ch", "EOG"), ("4ch", "2ch"), ("2ch", "EOG")]
+NB_CLUSTER = 50000
+N_FAMILY = 18   # 3 horizons x 3 montages x {pooled, macro} concordance intervals; Bonferroni alpha = 0.05/18 (the 18 paired differences are a second family)
+
+
+def _concordance(d, m):
+    c = (d[f"p_fast_{m}"] > d[f"p_slow_{m}"]).astype(float); c[d[f"p_fast_{m}"] == d[f"p_slow_{m}"]] = 0.5
+    return c
+
+
+def cluster_boot(d, nb=NB_CLUSTER, seed=0):
+    """Participant-cluster bootstrap of matched-pair concordance: participants are resampled WITH all of their pairs
+    retained, and every montage (and every paired montage difference) is evaluated on the SAME resamples."""
+    subs = sorted(d["sub"].unique()); K = len(subs); rb = np.random.default_rng(seed)
+    n = d.groupby("sub").size().loc[subs].to_numpy(float)
+    ix = np.stack([rb.choice(K, K, True) for _ in range(nb)])
+    out = {}
+    for m in MN:
+        g = d.assign(c=_concordance(d, m)).groupby("sub").c
+        s_, mu = g.sum().loc[subs].to_numpy(), g.mean().loc[subs].to_numpy()
+        out[m] = dict(pooled=s_.sum() / n.sum(), macro=mu.mean(), bp=s_[ix].sum(1) / n[ix].sum(1), bm=mu[ix].mean(1))
+    return out, subs, n
+
+
+def _ci(x, q=(2.5, 97.5)):
+    lo, hi = np.percentile(x, q); return lo, hi
+
+
 def report():
-    rng = np.random.default_rng(0)
     A = pd.read_csv(RES / "phase6a_expA_pairs.csv")
+    qa = 100 * 0.05 / N_FAMILY / 2
     print("\n#### Experiment A — matched-pair concordance (FROZEN onset-aligned classifier TRANSFERRED to a")
     print("#### pre-onset window; NOT horizon-specific training). Composition (subs/pairs) changes per horizon. ####")
+    print(f"#### EXPLORATORY: {N_FAMILY} concordance intervals + {N_FAMILY} paired differences are reported below; none is adjusted unless stated.")
+    print(f"#### All intervals: {NB_CLUSTER:,}-resample participant-cluster bootstrap (participants resampled with all their pairs retained; ")
+    print("#### montages and paired differences evaluated on IDENTICAL resamples). Small K makes percentile intervals optimistic. ####")
+    fam = []
     for h in sorted(A.horizon.unique(), reverse=True):
-        d = A[A.horizon == h]
-        elig = d["sub"].nunique(); npairs = len(d)
-        print(f"\n horizon={int(h*1000)}ms (G>{int(d.G.iloc[0]*1000)}ms): eligible participants={elig}, pairs={npairs}, "
-              f"mean pairs/participant={npairs/elig:.1f}")
-        print(f" {'montage':7} {'pooled':>7} {'macro':>7} {'macro 95%CI':>18}  pairs")
-        pc = {}
-        for m in ["4ch", "2ch", "EOG"]:
-            c = (d[f"p_fast_{m}"] > d[f"p_slow_{m}"]).astype(float)
-            c[d[f"p_fast_{m}"] == d[f"p_slow_{m}"]] = 0.5
-            pooled = c.mean()
-            per = d.assign(c=c).groupby("sub").c.mean(); pc[m] = per
-            subs = per.index.values
-            bs = [per.loc[rng.choice(subs, len(subs), True)].mean() for _ in range(2000)]
-            print(f" {m:7} {pooled:7.3f} {per.mean():7.3f} [{np.percentile(bs,2.5):.3f},{np.percentile(bs,97.5):.3f}]  {len(c)}")
-        for a, b in [("4ch", "EOG"), ("4ch", "2ch"), ("2ch", "EOG")]:
-            common = pc[a].index.intersection(pc[b].index)
-            diff = (pc[a].loc[common] - pc[b].loc[common])
-            bs = [diff.loc[rng.choice(common.values, len(common), True)].mean() for _ in range(2000)]
-            print(f"   Δ {a}-{b}: {diff.mean():+.3f} [{np.percentile(bs,2.5):+.3f},{np.percentile(bs,97.5):+.3f}]")
+        d = A[A.horizon == h]; Bt, subs, n = cluster_boot(d); K = len(subs)
+        print(f"\n horizon={int(h*1000)}ms (G>{int(d.G.iloc[0]*1000)}ms): participants K={K}, pairs={int(n.sum())}, pairs/participant "
+              f"min/median/max={int(n.min())}/{int(np.median(n))}/{int(n.max())}, single-pair participants={int((n == 1).sum())}")
+        bf = '%d, %.2f%%' % (N_FAMILY, 100 - 2 * qa)
+        print(f" {'montage':7} {'pooled':>7} {'95% cluster':>14} {'Bonf(' + bf + ')':>22} {'macro':>7} {'95% cluster':>14} {'Bonf(' + bf + ')':>22}")
+        for m in MN:
+            lo, hi = _ci(Bt[m]["bp"]); blo, bhi = _ci(Bt[m]["bp"], (qa, 100 - qa)); mlo, mhi = _ci(Bt[m]["bm"]); mblo, mbhi = _ci(Bt[m]["bm"], (qa, 100 - qa))
+            print(f" {m:7} {Bt[m]['pooled']:7.3f} {'[%.3f,%.3f]' % (lo, hi):>14} {'[%.3f,%.3f]' % (blo, bhi):>22} {Bt[m]['macro']:7.3f} {'[%.3f,%.3f]' % (mlo, mhi):>14} {'[%.3f,%.3f]' % (mblo, mbhi):>22}")
+            for stat, (a_, b_), (c_, d_) in (("pooled", (lo, hi), (blo, bhi)), ("macro", (mlo, mhi), (mblo, mbhi))):
+                fam.append((int(h * 1000), m, stat, not (a_ <= 0.5 <= b_), not (c_ <= 0.5 <= d_)))
+        print("   paired montage differences (identical resamples):  pooled Δ [95%]   |   macro Δ [95%]")
+        for a_, b_ in MPAIRS:
+            dp = Bt[a_]["bp"] - Bt[b_]["bp"]; dm = Bt[a_]["bm"] - Bt[b_]["bm"]; pl, ph = _ci(dp); ml, mh = _ci(dm)
+            print(f"     Δ {a_}-{b_}: {Bt[a_]['pooled'] - Bt[b_]['pooled']:+.3f} [{pl:+.3f},{ph:+.3f}]   |   {Bt[a_]['macro'] - Bt[b_]['macro']:+.3f} [{ml:+.3f},{mh:+.3f}]")
+        for k in (2, 3):   # small-cluster sensitivity: participants with >=k pairs only
+            keep = [s for s, nn in zip(subs, n) if nn >= k]
+            if len(keep) < 5:
+                print(f"   >={k} pairs: only K={len(keep)} participant(s) — cluster bootstrap not meaningful, not reported"); continue
+            Bk, _, _ = cluster_boot(d[d["sub"].isin(keep)])
+            print(f"   >={k} pairs (K={len(keep)}): " + "  ".join(
+                f"{m} pooled {Bk[m]['pooled']:.3f} [{_ci(Bk[m]['bp'])[0]:.3f},{_ci(Bk[m]['bp'])[1]:.3f}] / macro {Bk[m]['macro']:.3f} [{_ci(Bk[m]['bm'])[0]:.3f},{_ci(Bk[m]['bm'])[1]:.3f}]" for m in MN))
+        sp = [s for s, nn in zip(subs, n) if nn == 1]
+        c4 = _concordance(d, "4ch").groupby(d["sub"]).mean()
+        print(f"   single-pair participants {sp}: 4ch concordance {dict(c4.loc[sp].round(2))}")
 
+    hit95 = [f for f in fam if f[3]]; hitB = [f for f in fam if f[4]]
+    print(f"\n#### Multiplicity summary over the {len(fam)} primary concordance intervals (3 horizons x 3 montages x pooled/macro) ####")
+    print(f"   excluding 0.5 at 95%: {len(hit95)} -> {[(f[0], f[1], f[2]) for f in hit95]}")
+    print(f"   excluding 0.5 after Bonferroni({N_FAMILY}): {len(hitB)} -> {[(f[0], f[1], f[2]) for f in hitB]}")
+    print(f"   (~{0.05 * len(fam):.1f} would be expected at 95% if all {len(fam)} were independent nulls; they are NOT independent — montages share")
+    print("    channels and pairs — so this is a rough calibration only. The >=2/>=3-pair rows above are additional, post-hoc subset looks.)")
+    d = A[A.horizon == 0.1]; subs = sorted(d["sub"].unique())
+    print(f"\n#### Exp A 100 ms — leave-one-participant-out sensitivity (K={len(subs)}; exploratory) ####")
+    cc = {m: _concordance(d, m) for m in MN}
+    print("   per participant (pairs; concordance 4ch/2ch/EOG): " + "; ".join(
+        f"{s} ({int((d['sub'] == s).sum())}; " + "/".join(f"{cc[m][d['sub'] == s].mean():.2f}" for m in MN) + ")" for s in subs))
+    for m in MN:
+        lo_ = []
+        for s in subs:
+            r = d[d["sub"] != s]; c = _concordance(r, m)
+            lo_.append((s, c.mean(), c.groupby(r["sub"]).mean().mean()))
+        pl = min(lo_, key=lambda x: x[1]); ph = max(lo_, key=lambda x: x[1]); ml = min(lo_, key=lambda x: x[2]); mh = max(lo_, key=lambda x: x[2])
+        print(f"   {m:4}: pooled LOPO range [{pl[1]:.3f} (drop {pl[0]}), {ph[1]:.3f} (drop {ph[0]})]  macro LOPO range [{ml[2]:.3f} (drop {ml[0]}), {mh[2]:.3f} (drop {mh[0]})]")
     print("  NOTE: CIs spanning 0.5 indicate the pair count is too small to resolve a small effect — NOT proof")
     print("  of zero information; montage-difference CIs spanning 0 indicate not-distinguishable, NOT equivalence.")
-
-    # ---- §10.3(2) robustness: 50k participant-cluster bootstrap + >=2/>=3-pair sensitivity + single-pair contribution ----
-    rb = np.random.default_rng(0); rbp = np.random.default_rng(0)
-    d = A[A.horizon == 0.25]
-    def _clci(per, nb=50000):
-        idx = per.index.values
-        bs = [per.loc[rb.choice(idx, len(idx), True)].mean() for _ in range(nb)]
-        return np.percentile(bs, 2.5), np.percentile(bs, 97.5)
-    print("\n#### Exp A h=250 robustness — pooled vs macro; 50k participant-cluster bootstrap; pair-count sensitivity ####")
-    for m in ["4ch", "2ch", "EOG"]:
-        c = (d[f"p_fast_{m}"] > d[f"p_slow_{m}"]).astype(float); c[d[f"p_fast_{m}"] == d[f"p_slow_{m}"]] = 0.5
-        per = d.assign(c=c).groupby("sub").c.mean(); npair = d.groupby("sub").size()
-        lo, hi = _clci(per)
-        print(f"  {m}: pooled={c.mean():.3f} ({int((c == 1).sum())}/{len(c)}) macro(all {per.size})={per.mean():.3f} [macro cluster50k {lo:.3f},{hi:.3f}]")
-        gc = {s: g["c"].values for s, g in d.assign(c=c).groupby("sub")}; ks = list(gc)
-        bp = [np.concatenate([gc[k] for k in rbp.choice(ks, len(ks), True)]).mean() for _ in range(50000)]
-        print(f"      POOLED cluster50k=[{np.percentile(bp,2.5):.3f},{np.percentile(bp,97.5):.3f}] (resample subjects, retain all their pairs)")
-        for k in (2, 3):
-            keep = npair[npair >= k].index; sub = per.loc[keep]; lo, hi = _clci(sub)
-            print(f"      >={k} pairs: subs={len(keep)} macro={sub.mean():.3f} [{lo:.3f},{hi:.3f}]")
-        if m == "4ch":
-            sp = npair[npair == 1].index
-            print(f"      single-pair subs={list(sp)} concordance={dict(per.loc[sp].round(2))} "
-                  f"(each 1.0 -> they alone lift macro {per.mean():.3f} above pooled {c.mean():.3f}; pooled is the robust metric)")
+    print("  All Phase-6A matched analyses are exploratory; a pooled interval that excludes 0.5 at one horizon/montage is not read as")
+    print(f"  confirmatory when it is one of {N_FAMILY} intervals, the macro interval disagrees, and K / pairs-per-participant are small.")
 
     if (RES / "phase6a_expB_null.csv").exists():
         B = pd.read_csv(RES / "phase6a_expB_null.csv").iloc[0]
@@ -228,11 +261,12 @@ def report():
               f">=100ms mean={B.null100_mean:.4f} (97.5%={B.null100_hi:.4f})  [descriptive frac above obs={B.null_recall_p:.3f}]")
         print(f"  CAPPED null (window ends at real onset): recall mean={B.nullvalid_mean:.4f} (97.5%={B.nullvalid_hi:.4f}); "
               f">=100ms mean={B.nullvalid100_mean:.4f} (97.5%={B.nullvalid100_hi:.4f})")
-        print(f"  UNEQUAL OPPORTUNITY from capping: mean eligible duration={B.elig_mean*1000:.0f}ms (vs 500ms observed), "
-              f"full-500ms windows={B.elig_full*100:.1f}%, EMPTY (no pre-speech support)={B.empty_frac*100:.1f}%;")
+        print(f"  UNEQUAL OPPORTUNITY from capping: mean eligible duration={B.elig_mean*1000:.0f}ms over NON-EMPTY windows only "
+              f"(mean of per-participant means; vs 500ms observed), full-500ms windows={B.elig_full*100:.1f}% and EMPTY (no pre-speech support)={B.empty_frac*100:.2f}% are shares of ALL windows;")
         print(f"     capping removes {int(B.raw_minus_capped)} raw-null detections overall and {int(B.raw_minus_capped100)} of the >=100ms ones.")
         c = 100 * B.contam_win / max(B.contam_tot, 1); ca = 100 * B.contam_alarm / max(B.contam_tot, 1)
-        print(f"  CONTAMINATION of raw null detections: window crosses real onset={c:.1f}%, matched alarm post-onset={ca:.1f}%.")
+        print(f"  CONTAMINATION — denominator = the {int(B.contam_tot):,} raw-null DETECTIONS (hits over all iterations x participants; ~{B.contam_tot/10000:.1f} per iteration), NOT all shuffled windows:")
+        print(f"     detections whose shuffled window ends AFTER the real onset of that trial slot = {c:.1f}%; detections whose nearest preceding alarm is at/after the real onset = {ca:.1f}%.")
         print(f"  => raw and capped nulls are NOT exchangeable (different opportunity); reported as DESCRIPTIVE only.")
 
     if (RES / "phase6a_expB2_eqop.csv").exists():
@@ -241,6 +275,7 @@ def report():
               f"(all <500 -> in B2 the slow interval overlaps the slow trial's own [-500,0) positive: {int(E.se_overlaps_slow_pos.sum())}/{len(E)})")
 
         def eqop_block(fcol, scol, title, nonoverlap_col=None):
+            rng = np.random.default_rng(0)
             if nonoverlap_col is not None:
                 assert E[nonoverlap_col].all(), "B3 slow interval must not overlap slow's own positive"
             c = np.where(E[fcol] > E[scol], 1.0, np.where(E[fcol] == E[scol], 0.5, 0.0))

@@ -230,11 +230,16 @@ def verify_participant(sub):
                      f"{tag}_meta_nan_matched": n_nan, f"{tag}_maxabs": md,
                      f"{tag}_ok": bool(keys_uniq and cols_exact and meta_ok and finite and labels_ok
                                        and meta_match and aligned and 0 <= md < 1e-6)})
+    bad_tags = [t for t in ("p2", "p5") if not vlog.get(f"{t}_ok", False)]
+    if bad_tags:                                         # 'ok' must mean EVERY check passed
+        vlog["status"] = "FAIL " + ",".join(bad_tags)
     return vlog
 
 
 def verify(subs=None):
-    """Regenerate the COMPLETE verification log for every participant (re-extract + validate cache)."""
+    """Regenerate the COMPLETE verification log for every participant (re-extract + validate cache).
+    The log is written (after every participant) BEFORE any failure is reported. Returns the list of
+    (sub, status) for every participant whose status is not 'ok' (failed check, ERROR, or SKIP)."""
     subs = subs or [f"sub-{i:02d}" for i in range(1, 26)]
     logs = []
     for sub in subs:
@@ -246,6 +251,7 @@ def verify(subs=None):
             logs = merge_log(logs, dict(sub=sub, status="ERROR"))
         pd.DataFrame(logs).to_csv(LOG, index=False)
     print(f"[verify] wrote {LOG} ({len(logs)} rows)", flush=True)
+    return [(l["sub"], l.get("status")) for l in logs if l.get("status") != "ok"]
 
 
 def main(subs):
@@ -274,6 +280,18 @@ def main(subs):
     print("ALL PARTICIPANTS PROCESSED", flush=True)
 
 
+def cli(argv, subs=None):
+    """Process exit code: `verify` returns 1 if ANY participant is not 'ok' (diagnostics already recorded)."""
+    subs = subs or [f"sub-{i:02d}" for i in range(1, 26)]
+    if len(argv) > 1 and argv[1] == "verify":
+        failed = verify(subs)
+        if failed:
+            print(f"[verify] FAILED for {len(failed)} participant(s): {failed}", flush=True)
+            return 1
+        return 0
+    main(subs)
+    return 0
+
+
 if __name__ == "__main__":
-    subs = [f"sub-{i:02d}" for i in range(1, 26)]
-    verify(subs) if len(sys.argv) > 1 and sys.argv[1] == "verify" else main(subs)
+    sys.exit(cli(sys.argv))

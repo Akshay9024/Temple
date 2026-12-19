@@ -175,6 +175,21 @@ def report():
             print(f"{mod} t={t}: hits={len(w)} pooled_med={med:.0f}ms IQR={iqr:.0f}ms | part-med-of-med={pmm:.0f}ms | "
                   f"recall@>=50/100/200/300ms={r[50]/on:.3f}/{r[100]/on:.3f}/{r[200]/on:.3f}/{r[300]/on:.3f}")
 
+    print("\n#### participant-level JOINT operational success at each frozen threshold (descriptive; thresholds unchanged) ####")
+    print("   budget = participant's FA/elig-min <= target (zero-alarm participants count); +detect = budget AND >=1 hit;")
+    print("   +warn100 = budget AND >=1 hit with simulated warning >=100 ms. Hits/warnings are policy-independent; only the FA denominator differs.")
+    print(f"   {'model':8} {'tgt':4} | {'P0 budget':>9} {'+detect':>8} {'+warn100':>9} | {'P2 budget':>9} {'+detect':>8} {'+warn100':>9}  (of {A['sub'].nunique()} participants)")
+    for mod in ["4ch_b40", "EOG_b40"]:
+        for t in ["0.5", "1.0", "2.0"]:
+            d = A[(A.model == mod) & (A.target == t)]
+            w100 = W[(W.model == mod) & (W.target == t) & (W.warn_ms >= 100)].groupby("sub").size()
+            has_w = d["sub"].map(w100).fillna(0).to_numpy() >= 1
+            cells = []
+            for fa, neg, h in [("fa0", "neg0_min", "hits0"), ("fa2", "neg2_min", "hits2")]:
+                ok = ((d[fa] / d[neg]) <= float(t) + 1e-12).to_numpy()
+                cells += [int(ok.sum()), int((ok & (d[h].to_numpy() >= 1)).sum()), int((ok & has_w).sum())]
+            print(f"   {mod:8} {t:4} | {cells[0]:9d} {cells[1]:8d} {cells[2]:9d} | {cells[3]:9d} {cells[4]:8d} {cells[5]:9d}")
+
 
 def worker_oof(sub):
     """Recompute the actual OOF calibration curves (run1<->run2 pooled) per model, per threshold."""
