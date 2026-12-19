@@ -1,5 +1,9 @@
 """Phase 4B — calibration efficiency. Strategies A(zero-cal) B(unlabelled-norm) C(pop+adapt) D(scratch),
-budgets {0,5,10,20,40} chronological nested, montages 4ch/2ch/EOG. Cached features; no target run-3 leakage.
+budgets {0,5,10,20,40} chronological nested, montages 4ch/2ch/EOG. Cached features.
+NOTE (Phase 6A.1 audit): the global `pick_lambda` below selects ONE adaptation lambda per montage using
+run-3 AUROC of pool[:8] (sub-02..09), who are then evaluated -> a mild target-run-3 leak for Strategy C
+only. Corrected (nested source-only lambda) in `phase4c_nested.py`; conclusion D>C is unchanged (stronger).
+A/B/D and all other phases use source/train-only selection.
 """
 from pathlib import Path
 import numpy as np
@@ -118,7 +122,7 @@ for m, cols in MONT.items():
             lrD = LogisticRegression(penalty="l2", C=0.1, class_weight="balanced", max_iter=5000).fit(scD.transform(cal[cols].values), cal.label.values)
             pD = lrD.predict_proba(scD.transform(te[cols].values))[:, 1]
             for st, p in [("B", pB), ("C", pC), ("D", pD)]:
-                rows.append({**r, "strat": st, "auc": auc(yte, p), "bacc": bacc(yte, p), "ncal_trials": cal.trial.nunique()})
+                rows.append({**r, "strat": st, "auc": auc(yte, p), "bacc": bacc(yte, p), "ncal_trials": len(set(zip(cal.run, cal.trial)))})
     print(f"  done montage {m}", flush=True)
 
 R = pd.DataFrame(rows); R.to_csv(OUT / "calib_results.csv", index=False)

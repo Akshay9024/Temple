@@ -230,11 +230,14 @@ def oof_report(O=None):
             hits_all = d.hits0.sum(); fa_all = d.fa0.sum(); neg_all = d.neg0_min.sum()
             dd = d[~d["sub"].isin(fb)]
             hits_dis = dd.hits0.sum(); fa_dis = dd.fa0.sum(); neg_dis = dd.neg0_min.sum()
+            cov = len(dd) / len(d)
             print(f"  {m} tgt={tgt}: fallback(infeasible@OOF)={len(fb)}/24 {sorted(fb) if fb else ''} "
                   f"| selection matches stored thr: {val}/24")
-            print(f"      as-run(θ=0.98 kept): recall={hits_all/480:.3f} FA/min={fa_all/neg_all:.2f} | "
-                  f"disable-infeasible: recall={hits_dis/480:.3f} FA/min={fa_dis/neg_dis:.2f} "
-                  f"(Δrecall={hits_dis/480-hits_all/480:+.3f}, Δhits={hits_dis-hits_all}, ΔFA={fa_dis-fa_all})")
+            print(f"      as-run(θ=0.98 kept): recall={hits_all/480:.3f}  FA/min(full-cohort,total exp {neg_all:.2f}min)={fa_all/neg_all:.3f}")
+            print(f"      disable-infeasible: recall={hits_dis/480:.3f}  FA={fa_dis} | "
+                  f"full-cohort FA/min (UNCHANGED total exp {neg_all:.2f}min)={fa_dis/neg_all:.3f} | "
+                  f"active-only FA/min (exp {neg_dis:.2f}min)={fa_dis/neg_dis:.3f} | coverage={cov:.2f} ({len(dd)}/{len(d)} active) "
+                  f"[Δrecall={hits_dis/480-hits_all/480:+.3f}]")
 
 
 if __name__ == "__main__":

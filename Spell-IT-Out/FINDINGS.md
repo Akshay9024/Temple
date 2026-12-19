@@ -1,6 +1,8 @@
 # Spell-IT-Out — measured findings (sub-01 exploratory; sub-02…25 confirmatory)
 
-All numbers are measured on ds008968 v1.1.0. No deep learning. No target run-3 tuning.
+All numbers are measured on ds008968 v1.1.0. No deep learning. No target run-3 tuning **except the
+original Phase 4B Strategy-C adaptation λ, selected on run-3 of sub-02..09 — a mild leak corrected in
+§10.1(4); it does not change any conclusion.** All other phases select hyperparameters on train/source only.
 Seeds fixed. "cue-occurrence confound" = the structural fact that positive windows end
 **after** the repetition cue while both negatives end **before** it.
 
@@ -49,9 +51,13 @@ regression failed (MAE ≥ median baseline, Spearman n.s.). `verify_run3_predict
 - **Fixed-cue** within-participant ≈ chance for all montages (EEG 0.488, EOG 0.485,
   corrected-prep 0.435); fixed-cue LOSO 0.513.
 - **Feature heterogeneity is extreme** across participants (slow-amplitude 4×, median-RT 2×);
-  **sub-16/sub-25 are feature-variance outliers** but have **no data-quality failure**
-  (headers 0.1 µV/µV, filtered RMS normal) → retained (sensitivity: D-mean 0.747 vs 0.755
-  excl). `partA_feature_diag.csv`, `verify_log.csv`.
+  **sub-16/sub-25 are feature-variance outliers.** **[Phase 6A.1 correction — see §10.1(3)]** the
+  earlier "no data-quality failure" was too strong: a per-channel/all-runs audit finds **genuine
+  artifacts** — sub-16 has persistent high-frequency/EMG contamination (β-power z≈13–28 across
+  FCz/Cz/C3/C4, thousands of >100 µV jumps, all 3 runs); sub-25 shows near-rail clipping in FCz/EOG,
+  large EOG drift, and elevated run-3 line noise (run-to-run shift). Header scaling is normal (0.1 µV,
+  so not a units bug). **Retained in the primary analysis; exclusion barely moves results** (Phase-4B
+  D-mean 0.747→0.755; Phase-6A ExpA 4ch concordance 0.564→0.559). `phase6a1_dq_channels.csv`.
 
 ## 6. Calibration efficiency (Phase 4B) — primary new result
 Target = Phase-2 task. Strategies on unseen participant: A zero-cal population,
@@ -68,6 +74,11 @@ Calibration duration: 20 trials ≈ 11 min, 40 ≈ 23 min. `calib_curves.png`,
 **Answer:** limited per-participant calibration overcomes the cross-participant failure, and
 **personalized-from-scratch (≈20–40 trials, one session) is best**; population pretraining
 gives no benefit. EEG and EOG benefit equally; 4ch > 2ch. (On the cue-confounded task.)
+**[Phase 6A.1 correction — see §10.1(4)]** the original Strategy C used a single **global adaptation
+λ selected on run-3 of sub-02..09** (mild target-run-3 leak). Re-run with **nested source-only λ**
+(per target, that participant excluded from every inner fit): λ\*=0.1 for all 24, C_nested mean AUROC
+0.638 vs D 0.747, **paired C_nested−D = −0.109 [−0.155,−0.066], C>D in 4/24** — D>C is unchanged and
+in fact stronger at full budget. (Phase 4C's audit already used a fixed λ=0.1, matching the nested choice.)
 
 ## 7. Phase 4C audit (reconciliations + a genuine fix)
 - within(pool)=0.714, cross LOSO(all runs)=0.503, Strategy-A(run3 only)=0.478 → paired
@@ -169,8 +180,8 @@ of annotated spoken tokens (repetition_word + syllabification_syllable) each **w
 (`GUARD=0.1`, annotation-jitter margin); every remaining non-positive instant is an eligible negative,
 sub-categorised fixation(2.0 s)/listening/reading-gap/prep/**task-pause**/other. "task-pause" = gaps inside
 the overt-production region — these are **not confirmed silence** (the participant is mid-production in a
-paced task, guards aside), so P2 is the *strict* bound (treats ambiguous pauses as negatives) and P0 the
-*lenient* bound (treats the whole production region as excluded).
+paced task, guards aside). P0 and P2 are **two alternative scoring policies** (P0 excludes the whole
+production region; P2 counts its pauses as eligible negatives), not mathematical bounds on a true value.
 | model | tgt | hits/480 | recall [95% CI] | P0 FA/elig-min | P2 FA/elig-min | prec_elig P0→P2 | prec_all |
 |---|---|---|---|---|---|---|---|
 | 4ch | 0.5 | 6 | 0.013 [0.000,0.033] | 0.36 [0.20,0.55] | 0.30 [0.16,0.47] | 0.146→0.130 | 0.056 |
@@ -224,38 +235,54 @@ preparatory EMG / cue timing) unresolved; production-region pauses are not confi
 elapsed time since the repetition cue is held identical? Frozen config/preprocessing/scaling/features;
 runs 1+2 train, run 3 exploratory. No retrain/threshold/EMA/inversion in Exp A.
 
-**Experiment A — matched-pair discrimination.** Per participant, max-cardinality trial-disjoint fast/slow
-pairs with RT_slow−RT_fast > G (RT/trial-id only, model-blind); decision window ends at cue+(RT_fast−h),
-*identical cue-elapsed time* in both trials; fast is h from speech, slow stays >500 ms (leakage asserted,
-exact samples). Concordance = P(p_fast>p_slow), ties ½.
+**Experiment A — matched-pair discrimination.** This tests **transfer of the frozen onset-aligned
+classifier** (trained on [onset−500,0] ms positives) to a *shifted* pre-onset window — it is **not** a
+horizon-specifically-trained detector, so a null result conflates absence of speech-proximity signal with
+train/test window misalignment. Per participant, max-cardinality trial-disjoint fast/slow pairs with
+RT_slow−RT_fast > G (RT/trial-id only, model-blind); decision window ends at cue+(RT_fast−h), *identical
+cue-elapsed time* in both trials; fast is h from speech, slow stays >500 ms (leakage asserted, exact
+samples). Concordance = P(p_fast>p_slow), ties ½. Participant composition **changes across horizons**
+(different subs qualify as G grows), so horizons are not directly comparable.
 | horizon | G | subs | pairs | 4ch pooled/macro [95% CI] | 2ch macro | EOG macro | Δ4ch−EOG |
 |---|---|---|---|---|---|---|---|
 | **250 ms** | >250 | 24 | 110 | 0.564 / **0.603 [0.497,0.707]** | 0.564 [0.452,0.675] | 0.565 [0.434,0.691] | +0.038 [−0.097,+0.194] |
 | 200 ms | >300 | 19 | 72 | 0.500 / 0.494 [0.356,0.638] | 0.591 | 0.531 | −0.038 [−0.263,+0.187] |
 | 100 ms | >400 | 13 | 27 | 0.704 / 0.692 [0.462,0.885] | 0.705 | 0.609 | +0.083 [−0.282,+0.423] |
 
-Every CI spans 0.5; montage differences all span 0. Point estimates are weakly above chance at 250 ms
-(4ch 0.60) and higher at 100 ms (0.69) but on only 27 pairs / 13 subs — **underpowered, not significant,
-non-monotone** (200 ms ≈ chance). Pair counts not forced.
+Every CI spans 0.5; montage-difference CIs span 0. Point estimates are weakly above chance at 250 ms
+(4ch macro 0.60) and higher at 100 ms (0.69) but on only 27 pairs / 13 subs — **underpowered; the CIs do
+not resolve a small effect**. A CI spanning 0.5 is **not** proof of zero speech-proximity information, and
+the montage CIs spanning 0 mean 4ch/2ch/EOG are **not distinguishable here, not equivalent**. (Both
+`pooled` and participant-`macro` concordance reported above; per-participant counts in `phase6a_expA_pairs.csv`.)
 
-**Experiment B — cue-preserving RT-shuffle control** (4ch@2.0 frozen alarms; cue times, alarm sequence &
+**Experiment B — cue-preserving RT-shuffle, DESCRIPTIVE** (4ch@2.0 frozen alarms; cue times, alarm sequence &
 refractory fixed; RTs shuffled within participant; 10,000 iters, seed 20240617). 480 onsets, 529 alarms.
-- OBSERVED recall **0.0521** (25/480); ≥100 ms **0.0229** (11).
-- RAW null recall **0.0436 [0.0312,0.0563]**, one-sided **p(null≥obs)=0.105** (not significant); null ≥100 ms
-  **0.0245** ≈ observed.
-- **Contamination:** 63.3 % of raw-null detection windows cross the real onset and 33.3 % match a post-onset
-  alarm → raw null is **not exchangeable** (it imports speech-driven alarms). Treated **descriptive**.
-- VALID common-pre-speech-support null (alarms must precede real onset): **0.0291 (97.5 %=0.0375)** — observed
-  overall recall 0.052 exceeds this, but observed ≥100 ms recall (0.023) does **not** exceed the null's ≥100 ms
-  band. Homogeneous-Poisson 1.42 % is illustrative only (ignores cue clustering).
+Observed recall **0.0521** (25/480); ≥100 ms **0.0229** (11).
+- RAW null (full 500 ms windows): recall **0.0436 [0.0312,0.0563]**; ≥100 ms **0.0245** (97.5 %=0.0354).
+  Descriptive fraction of iterations ≥ observed = 0.105 (**not** an inferential p-value — the null is not exchangeable).
+- CAPPED null (window ends at the real onset): recall **0.0291 (97.5 %=0.0375)**; ≥100 ms **0.0183 (97.5 %=0.0271)**.
+- **Unequal opportunity:** capping shortens the mean eligible window to **438 ms** (vs 500 ms observed; 52.8 %
+  stay full, 0.3 % empty) and removes many null detections — so capped vs observed is **not** an equal-opportunity
+  comparison either. **Contamination of the raw null:** 63.3 % of its windows cross the real onset, 33.3 % match a
+  post-onset alarm. Both nulls are reported **descriptively**; no significance is claimed.
+- **Experiment B2 — equal-opportunity matched control** (`phase6a_expB2_eqop.csv`): for each fast/slow pair,
+  the detector is evaluated over **identical 500 ms cue-relative intervals ending before both onsets** (frozen
+  alarms, refractory & participant grouping preserved). Estimand: P(fire | imminent) − P(fire | matched-later),
+  cue-elapsed time and window length held equal; 0.5 = no speech-proximity effect. Result: 110 pairs, **fire in
+  neither 103, fast-only 5, slow-only 2, both 0**; concordance pooled 0.514, macro 0.512 [0.490,0.535]. Only
+  **7 informative pairs** → underpowered; descriptive. Homogeneous-Poisson 1.42 % is an illustrative reference only.
 
 ### Phase 6A answers (defensible)
-1. **Discrimination after matching cue timing?** At best weak and not significant — 4ch concordance ~0.56–0.60
-   at 250 ms, CI includes 0.5, ≈chance at 200 ms. No reliable speech-proximity signal independent of cue timing.
-2. **EEG > EOG under matched conditions?** No — all montage-difference CIs span 0; 4ch ≈ 2ch ≈ EOG.
-3. **Detection > cue-preserving baseline?** Not significantly on the raw null (p=0.105), and the raw null is
-   contaminated. On the decontaminated valid null, overall recall is marginally above but the **advance-warning
-   (≥100 ms) fraction is not** — i.e. recall is largely cue-timing structure, not advance speech information.
+1. **Discrimination after matching cue timing?** Not demonstrated at this power. The frozen classifier,
+   *transferred* to the shifted window, gives 4ch concordance ~0.56–0.60 at 250 ms with CIs spanning 0.5; the
+   equal-opportunity detection control is 0.51 [0.49,0.54] on 7 informative pairs. This is **too underpowered to
+   confirm or exclude** a small speech-proximity signal — not proof of none.
+2. **EEG > EOG under matched conditions?** Not distinguishable — all montage-difference CIs span 0. This does
+   **not** establish equivalence; the data cannot separate the montages at these pair counts.
+3. **Detection > cue-preserving baseline?** Not established. Observed recall exceeds the capped null for overall
+   recall but **not** for the ≥100 ms advance fraction, and neither null is exchangeable (contamination / unequal
+   opportunity), so no significance is claimed. The results are **consistent with** cue-timing structure; they do
+   not prove the detections are caused by cue timing.
 4. **Concentrated in a few participants?** Yes — 14/25 hits from sub-04+sub-16; 15/24 zero hits; 5 subs give any
    ≥100 ms warning; matched-pair concordance varies widely across participants (CIs ±0.1).
 5. **Justify an advance-warning-trained classifier?** **Insufficient evidence.** The matched-pair point
@@ -264,14 +291,63 @@ refractory fixed; RTs shuffled within participant; 10,000 iters, seed 20240617).
    be needed before building one.
 6. **Assignment conclusions (three tasks kept separate):**
    (a) *assignment-window −500→0 ms classification* — within-participant above chance (4ch AUROC ~0.71) but
-   cue-timing-confounded and LOSO ≈ chance; (b) *cue-matched timing discrimination (Phase 6A)* — near chance,
-   no evidence of speech-proximity information beyond cue timing, EEG≈EOG; (c) *continuous event detection
-   (Phase 5/5B)* — not usable (1–7 % recall at ≤2 FA/min, 15/24 zero-hit, marginal vs proper null). None of
-   the three establishes neural intent-to-speak detection from 2–4 EEG channels.
+   cue-timing-confounded and LOSO ≈ chance; (b) *cue-matched timing discrimination (Phase 6A)* — point estimates
+   near chance with CIs too wide to confirm or exclude a small effect; no detectable montage difference; (c)
+   *continuous event detection (Phase 5/5B)* — not usable (1–7 % recall at ≤2 FA/min, 15/24 zero-hit, not shown
+   to beat a proper null). **None of the three demonstrates** neural intent-to-speak detection from 2–4 EEG
+   channels; none is positioned to **refute** it either — the matched analyses are underpowered.
 
-*Measured:* concordances/CIs, observed & null recalls, contamination fractions. *Interpretation:* "weak/not
-significant", "largely cue-timing structure", "insufficient to justify 6B". Negative/underpowered findings
-reported as such; no significance claimed on a non-exchangeable null.
+*Measured:* concordances/CIs, observed & null recalls, contamination fractions, per-channel DQ stats.
+*Interpretation:* "underpowered / not distinguishable", "consistent with cue-timing structure", "insufficient
+to justify 6B". Negative/underpowered findings reported as such; no significance claimed on non-exchangeable nulls.
+
+## 10.1 Phase 6A.1 — methodological corrections & data-quality audit (`phase6a1_dq.py`, `phase4c_nested.py`)
+Preserves all prior outputs; corrects confirmed issues minimally.
+
+**(1) Exp B corrected** — see §10 above. Added the **capped-null ≥100 ms** result (0.0183, 97.5 %=0.0271),
+quantified **unequal opportunity** (capped mean window 438 ms vs 500 ms; 0.3 % empty) and **contamination**
+(63.3 % / 33.3 %); both raw & capped nulls labelled descriptive; added the **equal-opportunity matched control**
+(concordance 0.51 [0.49,0.54], 7 informative pairs). Removed the earlier "significant"/"cue-causation" phrasings.
+
+**(2) Exp A corrected** — reframed as frozen **onset-aligned-classifier transfer** (not horizon-trained);
+report pooled + macro concordance and note changing participant/pair composition; CIs spanning chance are
+**not** read as proof of no information or of EEG=EOG.
+
+**(3) Data-quality audit (sub-16, sub-25; per channel, all 3 runs vs cohort).** Confirmed artifacts (header
+scaling normal at 0.1 µV, so not a units bug): **sub-16** persistent high-frequency/EMG contamination (β-power
+robust-z ≈ 13–28 across FCz/Cz/C3/C4; thousands of >100 µV sample jumps; all 3 runs) — consistent with its
+over-firing (6 hits/26 FA); **sub-25** near-rail clipping in FCz/EOG (clip-frac z ≈ 10–11), large EOG drift
+(slow-var/filt-rms z ≈ 2–2.7), elevated **run-3 line noise** (z ≈ 3–4) → run-to-run shift. Cached-feature
+variance traces to the EOG and FCz slow/slope features (sub-25 "22578" = mean over 32 4ch-features; EOG
+dominates the full 40-feature total) with ~240–288 near-ε (log 1e-12) band-power features. **Retained in
+primary; exclusion barely moves results** (D-mean 0.747→0.755; ExpA 4ch concordance 0.564→0.559). Not repaired
+or removed. `phase6a1_dq_channels.csv`.
+
+**(4) Strategy C leakage corrected** — see §6. Nested source-only λ (λ\*=0.1 ∀ targets); C_nested−D =
+−0.109 [−0.155,−0.066]; **D>C unchanged** (stronger at full budget). `phase4c_nested.csv`.
+
+**(5) Minor fixes.** (a) `ncal_trials` now counts unique (run,trial) pairs — was `trial.nunique()`=20 for all
+(run-1/2 share trial numbers); true counts 40, **sub-08/14/20 = 39**; the calibration *set* always used
+(run,trial) pairs, so **predictions were unaffected** — logging only. (b) Disabled-detector sensitivity now
+reports **full-cohort FA/min on unchanged total exposure** (4ch@0.5: 26 FA / 96.73 min = **0.269**), **active-only**
+FA/min (26/76.46 = 0.340) and **coverage** (19/24 active) separately. (c) P0/P2 described as alternative scoring
+policies, not bounds. (d) Timing/exposure confirmed on unrounded values (total eligible-negative 96.73 min).
+
+**Before → after (what the corrections changed).**
+| item | before | after | conclusion changed? |
+|---|---|---|---|
+| Exp B null | "obs>null p=0.105 / valid null" as near-inferential | descriptive raw+capped nulls + equal-opportunity control (0.51) | no — still not shown to beat a proper null |
+| latency (from §9B) | "physiological lead ≈0" / "+170 ms" | simulated algorithmic warning ~86 ms; no lead claim | no |
+| threshold fallback | "8/24 (θ≥0.98)" | true OOF-infeasible **5/24**; disable → recall Δ0, FA/min 0.36→0.27 | no |
+| sub-16/25 | "no data-quality failure" | real EMG (16) / clipping+drift+line-noise (25); exclusion barely moves results | no |
+| Strategy C λ | global leaky λ (run-3 of sub-02..09) | nested source-only λ; C−D = −0.109 | no — D>C stronger |
+| ncal_trials | `trial.nunique()`=20 | unique (run,trial): 40 (39 for sub-08/14/20); predictions unaffected | no |
+
+**Confirmed bugs:** Strategy-C global-λ run-3 leak (corrected); `ncal_trials` miscount (reporting only); earlier
+over-strong latency, fallback-count, "not speech-locked", and "no data-quality failure" statements (all corrected).
+**Unresolved limitations:** no participant audio → onsets unverifiable; matched analyses underpowered (≤110 pairs,
+≤7 informative in B2); pre-onset signal origin (neural vs EMG/cue-timing) unresolved; sub-16/25 artifacts are real
+but retained; P0/P2 pauses are not confirmed silence. **No primary scientific conclusion changes.**
 
 ## Interpretation discipline (held throughout)
 Cue-occurrence AUROC 1.0 shows the task is temporally confounded; it does NOT prove the

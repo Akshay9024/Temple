@@ -105,46 +105,63 @@ def worker(args):
     rng = np.random.default_rng(SEED + sidx)
     non = cue[None, :] + rt[rng.permuted(np.broadcast_to(np.arange(nT), (NB, nT)), axis=1)]  # (NB,nT) cue-preserving
     on_r = onset[None, :]
-    nh, nhw, nnear = detect_flat(non)                 # raw null
-    vh, _, _ = detect_flat(non, cap=on_r)             # common pre-speech support (alarm < REAL onset)
-    null = nh.sum(1); nullw = nhw.sum(1); nullv = vh.sum(1)
+    nh, nhw, nnear = detect_flat(non)                 # raw null (full 500 ms window)
+    vh, vhw, _ = detect_flat(non, cap=on_r)           # capped at REAL onset (common pre-speech support)
+    null = nh.sum(1); nullw = nhw.sum(1); nullv = vh.sum(1); nullvw = vhw.sum(1)
+    # unequal-opportunity diagnostics: capped window eligible duration + empties
+    elig = np.clip(np.minimum(non, on_r) - (non - 0.5), None, 0.5)
+    empty = elig <= 0
     tot = int(nh.sum()); contam_win = int((nh & (non > on_r)).sum()); contam_alarm = int((nh & (nnear >= on_r)).sum())
+
+    # ---------- Experiment B2 — equal-opportunity matched control (reuse h=250 pairs) ----------
+    eqop = []
+    for f, sl in match_pairs(tr, 0.250):
+        fe = f[2]; se = sl[1] + f[3]                  # fast real window end; slow at identical cue-relative offset
+        fd = int(((A >= fe - 0.5) & (A < fe)).any()); sd = int(((A >= se - 0.5) & (A < se)).any())
+        eqop.append(dict(sub=sub, pair=len(eqop), fast_det=fd, slow_det=sd, se_pre_onset=bool(se <= sl[2])))
     return dict(sub=sub, n_trials=nT, n_alarms=int(len(alarms)), obs_hits=int(obs_hit.sum()), obs_hits100=int(obs_warn.sum()),
-                null=null, nullw=nullw, nullv=nullv,
-                contam_win=contam_win, contam_alarm=contam_alarm, contam_tot=tot), expA
+                null=null, nullw=nullw, nullv=nullv, nullvw=nullvw,
+                elig_mean=float(elig[~empty].mean()) if (~empty).any() else 0.0, elig_full=float((elig >= 0.4999).mean()),
+                empty_frac=float(empty.mean()), raw_minus_capped=int(nh.sum() - vh.sum()),
+                raw_minus_capped100=int(nhw.sum() - vhw.sum()),
+                contam_win=contam_win, contam_alarm=contam_alarm, contam_tot=tot), expA, eqop
 
 
 def run():
     from concurrent.futures import ProcessPoolExecutor
-    B = []; A = []
+    B = []; A = []; EQ = []
     with ProcessPoolExecutor(max_workers=6) as ex:
-        for b, a in ex.map(worker, list(enumerate(SUBS))):
-            B.append(b); A += a; print("  done", b["sub"], flush=True)
+        for b, a, eq in ex.map(worker, list(enumerate(SUBS))):
+            B.append(b); A += a; EQ += eq; print("  done", b["sub"], flush=True)
     pd.DataFrame(A).to_csv(RES / "phase6a_expA_pairs.csv", index=False)
+    pd.DataFrame(EQ).to_csv(RES / "phase6a_expB2_eqop.csv", index=False)
     # Experiment B: pool across subs per iteration
-    NBn = len(B[0]["null"])
     null = np.sum([b["null"] for b in B], 0); nullw = np.sum([b["nullw"] for b in B], 0)
-    nullv = np.sum([b["nullv"] for b in B], 0)
-    tot_on = sum(b["n_trials"] for b in B)
+    nullv = np.sum([b["nullv"] for b in B], 0); nullvw = np.sum([b["nullvw"] for b in B], 0)
+    tot_on = sum(b["n_trials"] for b in B); obs = sum(b["obs_hits"] for b in B)
     rowsB = dict(total_onsets=tot_on, total_alarms=sum(b["n_alarms"] for b in B),
-                 obs_hits=sum(b["obs_hits"] for b in B), obs_hits100=sum(b["obs_hits100"] for b in B),
-                 obs_recall=sum(b["obs_hits"] for b in B) / tot_on,
-                 obs_recall100=sum(b["obs_hits100"] for b in B) / tot_on,
+                 obs_hits=obs, obs_hits100=sum(b["obs_hits100"] for b in B),
+                 obs_recall=obs / tot_on, obs_recall100=sum(b["obs_hits100"] for b in B) / tot_on,
                  null_recall_mean=null.mean() / tot_on, null_recall_lo=np.percentile(null, 2.5) / tot_on,
-                 null_recall_hi=np.percentile(null, 97.5) / tot_on, null_recall_p=float((null >= sum(b["obs_hits"] for b in B)).mean()),
+                 null_recall_hi=np.percentile(null, 97.5) / tot_on, null_recall_p=float((null >= obs).mean()),
                  null100_mean=nullw.mean() / tot_on, null100_hi=np.percentile(nullw, 97.5) / tot_on,
                  nullvalid_mean=nullv.mean() / tot_on, nullvalid_hi=np.percentile(nullv, 97.5) / tot_on,
+                 nullvalid100_mean=nullvw.mean() / tot_on, nullvalid100_hi=np.percentile(nullvw, 97.5) / tot_on,
+                 elig_mean=float(np.mean([b["elig_mean"] for b in B])), elig_full=float(np.mean([b["elig_full"] for b in B])),
+                 empty_frac=float(np.mean([b["empty_frac"] for b in B])),
+                 raw_minus_capped=sum(b["raw_minus_capped"] for b in B), raw_minus_capped100=sum(b["raw_minus_capped100"] for b in B),
                  contam_win=sum(b["contam_win"] for b in B), contam_alarm=sum(b["contam_alarm"] for b in B),
                  contam_tot=sum(b["contam_tot"] for b in B))
     pd.DataFrame([rowsB]).to_csv(RES / "phase6a_expB_null.csv", index=False)
-    print("[6A] saved phase6a_expA_pairs.csv, phase6a_expB_null.csv")
+    print("[6A] saved phase6a_expA_pairs.csv, phase6a_expB_null.csv, phase6a_expB2_eqop.csv")
     report()
 
 
 def report():
     rng = np.random.default_rng(0)
     A = pd.read_csv(RES / "phase6a_expA_pairs.csv")
-    print("\n#### Experiment A — matched-pair concordance (imminent vs later, identical cue-elapsed time) ####")
+    print("\n#### Experiment A — matched-pair concordance (FROZEN onset-aligned classifier TRANSFERRED to a")
+    print("#### pre-onset window; NOT horizon-specific training). Composition (subs/pairs) changes per horizon. ####")
     for h in sorted(A.horizon.unique(), reverse=True):
         d = A[A.horizon == h]
         elig = d["sub"].nunique(); npairs = len(d)
@@ -166,20 +183,40 @@ def report():
             bs = [diff.loc[rng.choice(common.values, len(common), True)].mean() for _ in range(2000)]
             print(f"   Δ {a}-{b}: {diff.mean():+.3f} [{np.percentile(bs,2.5):+.3f},{np.percentile(bs,97.5):+.3f}]")
 
+    print("  NOTE: CIs spanning 0.5 indicate the pair count is too small to resolve a small effect — NOT proof")
+    print("  of zero information; montage-difference CIs spanning 0 indicate not-distinguishable, NOT equivalence.")
+
     if (RES / "phase6a_expB_null.csv").exists():
         B = pd.read_csv(RES / "phase6a_expB_null.csv").iloc[0]
-        print("\n#### Experiment B — cue-preserving RT-shuffle control (4ch@2.0, 10,000 iters) ####")
+        print("\n#### Experiment B — cue-preserving RT-shuffle, DESCRIPTIVE (4ch@2.0, 10,000 iters) ####")
         print(f"  onsets={int(B.total_onsets)} alarms={int(B.total_alarms)}")
         print(f"  OBSERVED recall={B.obs_recall:.4f} ({int(B.obs_hits)}/{int(B.total_onsets)}) | "
               f">=100ms recall={B.obs_recall100:.4f} ({int(B.obs_hits100)})")
-        print(f"  NULL recall mean={B.null_recall_mean:.4f} [{B.null_recall_lo:.4f},{B.null_recall_hi:.4f}] "
-              f"| one-sided p(null>=obs)={B.null_recall_p:.4f}")
-        print(f"  NULL >=100ms recall mean={B.null100_mean:.4f} (97.5%={B.null100_hi:.4f})")
-        print(f"  VALID common-pre-speech-support null recall mean={B.nullvalid_mean:.4f} (97.5%={B.nullvalid_hi:.4f})")
+        print(f"  RAW null (full 500ms windows): recall mean={B.null_recall_mean:.4f} [{B.null_recall_lo:.4f},{B.null_recall_hi:.4f}]; "
+              f">=100ms mean={B.null100_mean:.4f} (97.5%={B.null100_hi:.4f})  [descriptive frac above obs={B.null_recall_p:.3f}]")
+        print(f"  CAPPED null (window ends at real onset): recall mean={B.nullvalid_mean:.4f} (97.5%={B.nullvalid_hi:.4f}); "
+              f">=100ms mean={B.nullvalid100_mean:.4f} (97.5%={B.nullvalid100_hi:.4f})")
+        print(f"  UNEQUAL OPPORTUNITY from capping: mean eligible duration={B.elig_mean*1000:.0f}ms (vs 500ms observed), "
+              f"full-500ms windows={B.elig_full*100:.1f}%, EMPTY (no pre-speech support)={B.empty_frac*100:.1f}%;")
+        print(f"     capping removes {int(B.raw_minus_capped)} raw-null detections overall and {int(B.raw_minus_capped100)} of the >=100ms ones.")
         c = 100 * B.contam_win / max(B.contam_tot, 1); ca = 100 * B.contam_alarm / max(B.contam_tot, 1)
-        print(f"  CONTAMINATION of raw null detections: window crosses real onset={c:.1f}%, "
-              f"matched alarm post-onset={ca:.1f}%  (=> raw null is NOT exchangeable; treat as descriptive)")
-        print(f"  Poisson reference (illustrative only): ~1.42% at 1.72 FA/min")
+        print(f"  CONTAMINATION of raw null detections: window crosses real onset={c:.1f}%, matched alarm post-onset={ca:.1f}%.")
+        print(f"  => raw and capped nulls are NOT exchangeable (different opportunity); reported as DESCRIPTIVE only.")
+        print(f"  Poisson reference (illustrative only, ignores cue clustering): ~1.42% at 1.72 FA/min")
+
+    if (RES / "phase6a_expB2_eqop.csv").exists():
+        E = pd.read_csv(RES / "phase6a_expB2_eqop.csv")
+        print("\n#### Experiment B2 — EQUAL-OPPORTUNITY matched control (identical cue-relative 500ms intervals, both pre-onset) ####")
+        assert E.se_pre_onset.all(), "slow interval must end before slow onset"
+        c = np.where(E.fast_det > E.slow_det, 1.0, np.where(E.fast_det == E.slow_det, 0.5, 0.0))
+        per = pd.Series(c, index=E["sub"]).groupby(level=0).mean()
+        bs = [per.loc[rng.choice(per.index.values, len(per), True)].mean() for _ in range(2000)]
+        both = int((E.fast_det & E.slow_det).sum()); fo = int((E.fast_det & ~E.slow_det.astype(bool)).sum())
+        so = int((~E.fast_det.astype(bool) & E.slow_det).sum()); ne = int((~E.fast_det.astype(bool) & ~E.slow_det.astype(bool)).sum())
+        print(f"  pairs={len(E)} subs={per.size} | fast-only={fo} slow-only={so} both={both} neither={ne}")
+        print(f"  concordance pooled={c.mean():.3f} macro={per.mean():.3f} [95%CI {np.percentile(bs,2.5):.3f},{np.percentile(bs,97.5):.3f}]")
+        print(f"  estimand: P(fire@imminent) - P(fire@matched-later) with cue-elapsed time & window length held equal;")
+        print(f"  0.5 = no speech-proximity effect. {fo+so} informative (discordant) pairs -> {'under' if fo+so<10 else ''}powered; descriptive.")
 
 
 if __name__ == "__main__":
