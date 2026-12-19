@@ -1,0 +1,181 @@
+"""Phase-5B scoring audit. Preserves all prior outputs; writes only phase5b_audit_* / phase5b_part1_corrected.
+Modes:
+  part1   independent reproduction of the run-3 timing reference measurements (annotation arithmetic).
+  rescore regenerate run-3 alarms deterministically at the FROZEN thresholds (phase5b_results.csv) and
+          rescore under the ORIGINAL (P0) and CORRECTED (P2) exclusion policies. Parallel (6 workers).
+  report  aggregate the rescore CSVs: P0 vs P2, participant-bootstrap 95% CIs, pooled hit-level warnings.
+
+P0 = deployed scorer (speech-excluded = [first_repetition_word, trial_end]; fixation guessed 1.5 s).
+P2 = speech-excluded = union of annotated spoken tokens (repetition_word + syllabification_syllable,
+     actual durations, GUARD each side); every non-positive, non-token instant is an eligible negative,
+     so inter-token pauses inside the paced production region become eligible negatives.
+"""
+import sys
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import phase5_replay as P
+import phase5b_core as C
+
+GUARD = 0.1
+RES = Path(__file__).resolve().parent.parent / "results"
+RESULTS = RES / "phase5b_results.csv"
+SUBS = [f"sub-{i:02d}" for i in range(2, 26)]
+
+
+def _union(ivs):
+    ivs = sorted((lo, hi) for lo, hi in ivs if hi > lo); tot = 0.0; cur = None
+    for lo, hi in ivs:
+        if cur is None or lo > cur[1]:
+            if cur: tot += cur[1] - cur[0]
+            cur = [lo, hi]
+        else: cur[1] = max(cur[1], hi)
+    if cur: tot += cur[1] - cur[0]
+    return tot
+
+
+def part1():
+    rows = []
+    for s in SUBS:
+        e = P.events(s, 3); e["duration"] = pd.to_numeric(e["duration"])
+        A = Brep = Bsyl = Cc = Dd = Ee = syltask = 0.0
+        for ti, g in e.groupby("trial_index"):
+            if ti == "trial_type": continue
+            rw = g[g.trial_type == "repetition_word"]; ss = g[g.trial_type == "syllabification_syllable"]
+            lw = g[g.trial_type == "listening_word"]; cue = g[g.trial_type == "repetition_cue"].onset
+            te = g[g.trial_type == "trial_end"].onset; fx = g[g.trial_type == "fixation"]
+            if len(rw) == 0 or len(cue) == 0: continue
+            on = float(rw.onset.min()); cue0 = float(cue.iloc[0])
+            end = float(te.iloc[0]) if len(te) else on + 5
+            rep_iv = [(float(o), float(o + d)) for o, d in zip(rw.onset, rw.duration)]
+            syl_iv = [(float(o), float(o + d)) for o, d in zip(ss.onset, ss.duration)]
+            A += end - on; Brep += _union(rep_iv); Bsyl += _union(rep_iv + syl_iv); Dd += on - cue0
+            if len(ss): syltask += end - float(ss.onset.min())
+            if len(lw): Cc += cue0 - float((lw.onset + lw.duration).max())
+            if len(fx): Ee += _union([(float(o), float(o + d)) for o, d in zip(fx.onset, fx.duration)])
+        rows.append(dict(sub=s, prod_region_min=A / 60, spoken_tokens_min=Bsyl / 60, rep_tokens_min=Brep / 60,
+                         read_gap_min=Cc / 60, prep_min=Dd / 60, fixation_min=Ee / 60, syllab_span_min=syltask / 60,
+                         inter_token_pause_min=(A - Bsyl) / 60))
+    T = pd.DataFrame(rows); T.round(3).to_csv(RES / "phase5b_part1_corrected.csv", index=False)
+    s = T.sum()
+    print(f"[part1] prod-region(=current 'speech')={s.prod_region_min:.2f}  spoken-tokens={s.spoken_tokens_min:.2f}  "
+          f"read-gap={s.read_gap_min:.2f}  prep={s.prep_min:.2f}  fixation={s.fixation_min:.2f}  "
+          f"syllab-span={s.syllab_span_min:.2f}  inter-token-pause={s.inter_token_pause_min:.2f} (min)")
+    print(f"[part1] saved {RES/'phase5b_part1_corrected.csv'}")
+
+
+def masks(sub):
+    e = P.events(sub, 3); e["duration"] = pd.to_numeric(e["duration"])
+    tgt, fix15, lis, prep, speech = P.timeline(e)
+    fix_real, read_gap, spoken = [], [], []
+    for ti, g in e.groupby("trial_index"):
+        if ti == "trial_type": continue
+        rw = g[g.trial_type == "repetition_word"]; ss = g[g.trial_type == "syllabification_syllable"]
+        lw = g[g.trial_type == "listening_word"]; cue = g[g.trial_type == "repetition_cue"].onset
+        fx = g[g.trial_type == "fixation"]
+        if len(rw) == 0 or len(cue) == 0: continue
+        for o, d in zip(fx.onset, fx.duration): fix_real.append((float(o), float(o + d)))
+        if len(lw): read_gap.append((float((lw.onset + lw.duration).max()), float(cue.iloc[0])))
+        for df in (rw, ss):
+            for o, d in zip(df.onset, df.duration): spoken.append((float(o) - GUARD, float(o + d) + GUARD))
+    return tgt, fix15, lis, prep, speech, fix_real, read_gap, spoken
+
+
+def _score_p2(al, tgt, fix_real, lis, read_gap, prep, prod, spoken, t0, t1):
+    al = np.array(al); posw = [(on - 0.5, on) for on in tgt]
+    inany = lambda a, ivs: any(lo <= a < hi for lo, hi in ivs)
+    excl = posw + spoken; det = 0; warns = []
+    for on in tgt:
+        cand = [a for a in al if on - 0.5 <= a < on]
+        if cand: det += 1; warns.append(on - min(cand))
+    fa = dict(fixation=0, listening=0, reading_gap=0, prep=0, task_pause=0, other=0)
+    for a in al:
+        if inany(a, excl): continue
+        if inany(a, fix_real): fa["fixation"] += 1
+        elif inany(a, lis): fa["listening"] += 1
+        elif inany(a, read_gap): fa["reading_gap"] += 1
+        elif inany(a, prep): fa["prep"] += 1
+        elif inany(a, prod): fa["task_pause"] += 1
+        else: fa["other"] += 1
+    neg = (t1 - t0) - P._union_dur(excl, t0, t1)
+    acc = list(excl); exp = {}
+    for name, ivs in [("fixation", fix_real), ("listening", lis), ("reading_gap", read_gap),
+                      ("prep", prep), ("task_pause", prod)]:
+        before = P._union_dur(acc, t0, t1); acc = acc + ivs
+        exp[name] = (P._union_dur(acc, t0, t1) - before) / 60
+    exp["other"] = max(neg / 60 - sum(exp.values()), 0.0)
+    return det, warns, fa, max(neg, 1e-6) / 60, exp
+
+
+def run_sub(sub):
+    frozen = pd.read_csv(RESULTS); frozen["target"] = frozen["target"].astype(str)
+    c12 = P.base[sub][P.base[sub].run.isin([1, 2])]
+    F3, tv3, dur3 = C.stream(sub, 3)
+    tgt, fix15, lis, prep, speech, fix_real, read_gap, spoken = masks(sub)
+    t0, t1 = tv3[0], tv3[-1]; out = []; warns_d = []
+    for m, idx in C.MODELS.items():
+        scD, lrD = C.fit(c12, C.COLS[m]); prob3 = lrD.predict_proba(scD.transform(F3[:, idx]))[:, 1]
+        for t in ["0.5", "1.0", "2.0"]:
+            thr = float(frozen[(frozen["sub"] == sub) & (frozen.model == m) & (frozen.target == t)].thr.iloc[0])
+            al = P.detect(prob3, tv3, thr=thr)
+            d0, w0, fa0, neg0, _ = P.score(al, tgt, fix15, lis, prep, speech, t0, t1)
+            d2, w2, fa2, neg2, exp2 = _score_p2(al, tgt, fix_real, lis, read_gap, prep, speech, spoken, t0, t1)
+            out.append(dict(sub=sub, model=m, target=t, thr=thr, n_alarms=len(al), n_onsets=len(tgt), dur_min=dur3 / 60,
+                            hits0=d0, fa0=sum(fa0.values()), neg0_min=neg0,
+                            hits2=d2, fa2=sum(fa2.values()), neg2_min=neg2,
+                            **{f"fa2_{k}": v for k, v in fa2.items()}, **{f"exp2_{k}": v for k, v in exp2.items()}))
+            for w in w0: warns_d.append(dict(sub=sub, model=m, target=t, warn_ms=w * 1000))
+    return out, warns_d
+
+
+def rescore():
+    from concurrent.futures import ProcessPoolExecutor
+    rows = []; wd = []
+    with ProcessPoolExecutor(max_workers=6) as ex:
+        for r, w in ex.map(run_sub, SUBS):
+            rows += r; wd += w; print("  done", r[0]["sub"], flush=True)
+    pd.DataFrame(rows).to_csv(RES / "phase5b_audit_rescore.csv", index=False)
+    pd.DataFrame(wd).to_csv(RES / "phase5b_audit_warns.csv", index=False)
+    print("[rescore] saved phase5b_audit_rescore.csv + phase5b_audit_warns.csv")
+
+
+def report():
+    rng = np.random.default_rng(0)
+    A = pd.read_csv(RES / "phase5b_audit_rescore.csv"); A["target"] = A["target"].astype(str)
+    W = pd.read_csv(RES / "phase5b_audit_warns.csv"); W["target"] = W["target"].astype(str)
+
+    def ci(d, num, den, n=2000):
+        g = d.groupby("sub")[[num, den]].sum(); subs = g.index.values; v = []
+        for _ in range(n):
+            s = rng.choice(subs, len(subs), True); gd = g.loc[s, den].sum()
+            v.append(g.loc[s, num].sum() / gd if gd else np.nan)
+        v = np.array([x for x in v if np.isfinite(x)]); return np.percentile(v, 2.5), np.percentile(v, 97.5)
+
+    for pol, h, fa, neg in [("P0 original", "hits0", "fa0", "neg0_min"), ("P2 corrected", "hits2", "fa2", "neg2_min")]:
+        print(f"\n#### {pol} ####")
+        print(f"{'model':8} {'tgt':4} {'hits':>4} {'FA':>4} {'recall[95CI]':>20} {'FA/elig-min[95CI]':>21} "
+              f"{'unmatch/recmin':>13} {'prec_elig':>9} {'prec_all':>8}")
+        for mod in ["4ch_b40", "EOG_b40"]:
+            for t in ["0.5", "1.0", "2.0"]:
+                d = A[(A.model == mod) & (A.target == t)]; on = d.n_onsets.sum(); hh = d[h].sum(); ff = d[fa].sum()
+                ng = d[neg].sum(); al = d.n_alarms.sum()
+                rl, rh = ci(d.rename(columns={h: "n", "n_onsets": "d"}), "n", "d")
+                fl, fh = ci(d.rename(columns={fa: "n", neg: "d"}), "n", "d")
+                pe = hh / (hh + ff) if hh + ff else np.nan
+                print(f"{mod:8} {t:4} {hh:4d} {ff:4d} {hh/on:7.3f}[{rl:.3f},{rh:.3f}] {ff/ng:8.2f}[{fl:.2f},{fh:.2f}] "
+                      f"{(al-hh)/d.dur_min.sum():13.2f} {pe:9.3f} {hh/al if al else np.nan:8.3f}")
+    print("\n#### pooled hit-level warnings (policy-independent) ####")
+    for mod in ["4ch_b40", "EOG_b40"]:
+        for t in ["0.5", "1.0", "2.0"]:
+            w = W[(W.model == mod) & (W.target == t)].warn_ms.values; on = 480
+            if not len(w): continue
+            med = np.median(w); iqr = np.percentile(w, 75) - np.percentile(w, 25)
+            pmm = W[(W.model == mod) & (W.target == t)].groupby("sub").warn_ms.median().median()
+            r = {k: (w >= k).sum() for k in (50, 100, 200, 300)}
+            print(f"{mod} t={t}: hits={len(w)} pooled_med={med:.0f}ms IQR={iqr:.0f}ms | part-med-of-med={pmm:.0f}ms | "
+                  f"recall@>=50/100/200/300ms={r[50]/on:.3f}/{r[100]/on:.3f}/{r[200]/on:.3f}/{r[300]/on:.3f}")
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else "report"
+    {"part1": part1, "rescore": rescore, "report": report}[mode]()

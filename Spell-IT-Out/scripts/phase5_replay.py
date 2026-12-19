@@ -60,11 +60,11 @@ def timeline(ev):
     for ti, g in ev.groupby("trial_index"):
         if ti == "n/a": continue
         c = g[g.trial_type == "repetition_cue"].onset; w = g[g.trial_type == "repetition_word"].onset
-        f = g[g.trial_type == "fixation"].onset; lc = g[g.phase == "sentence_listening"].onset
+        f = g[g.trial_type == "fixation"]; lc = g[g.phase == "sentence_listening"].onset
         te = g[g.trial_type == "trial_end"].onset
         if len(c) == 0 or len(w) == 0: continue
         cue = float(c.iloc[0]); on = float(w.min()); tgt.append(on)
-        if len(f): fix.append((float(f.iloc[0]), float(f.iloc[0])+1.5))
+        if len(f): fo = float(f.onset.iloc[0]); fix.append((fo, fo+float(f.duration.iloc[0])))  # annotated duration (~2.0 s), not a 1.5 s guess
         if len(lc): lis.append((float(lc.min()), float(lc.max())))
         prep.append((cue, on))                               # [cue, onset): preparation (non-speech)
         end = float(te.iloc[0]) if len(te) else on+5

@@ -117,7 +117,10 @@ unchanged. Includes a disabled-detector reference.
 
 - **Part 1 reconciled:** 480 onsets; recording 280.2 min = speech 177.3 + positive 4.0 +
   warm-up 2.0 + **eligible negative 96.8 min** (fixation 11.3 / listening 35.5 / preparation 5.2 /
-  other ~44.8). (`phase5b_part1.csv`)
+  other ~44.8). (`phase5b_part1.csv`) **[audit correction — see §9B]** the 177.3 is the overt-speech
+  *production region* (repetition **+ paced syllabification**), not vocalization; annotated spoken tokens
+  are only **118.4 min** (58.9 min are inter-token pauses). Fixation 11.3 used a hardcoded 1.5 s guess;
+  the annotation is ~2.0 s → **16.0 min**.
 - **Part 3 — frozen thresholds on run 3 (held-out):**
   | model | target | achieved FA/min | recall (hits/480) | precision |
   |---|---|---|---|---|
@@ -135,12 +138,63 @@ unchanged. Includes a disabled-detector reference.
   0.39/min, other 1.81/min; total 1.72/min; unmatched alarms 1.80 per total recording minute.
 - **Part 6 — latency/causality:** computation 1.93 ms/update (p95 2.46, p99 4.49); causality
   verified (window ends ≤ decision time; streaming feats == training feats, Δ=0); annotations used
-  only for offline scoring. **Crucially, the ~57–71 ms "warning" is mostly the EMA smoothing delay
-  (~58 ms) + filter group delay — true physiological lead is near zero.**
+  only for offline scoring. ~~Crucially, the ~57–71 ms "warning" is mostly the EMA smoothing delay
+  (~58 ms) + filter group delay — true physiological lead is near zero.~~ **[audit correction — see §9B]**
+  this double-counts the delays: EMA (~58 ms) + causal-filter group delay (bandpass ~28 ms + slow-feature
+  5 Hz lowpass ~85 ms) + compute (~2 ms) + hop (≤25 ms) are **already folded into the alarm timestamp**, so
+  the measured warning IS the delivered end-to-end lead; one must not subtract them again. The underlying
+  signal led onset by warning **+ ~170 ms**, not ~0. (This does not rescue the detector — recall is still
+  1–7 %, 15/24 get zero hits, and whether that pre-onset signal is neural intent vs preparatory EMG/cue
+  timing is unresolved.)
 
 **Conclusion (confirmed, stronger than Phase 5):** with proper, non-test-tuned thresholds the
-detector gives **1–7 % recall at ≤2 FA/min, zero hits for 15/24 participants**, and no genuine
-lead time. The calibrated window-classifier is **not** a useful continuous early-warning detector.
+detector gives **1–7 % recall at ≤2 FA/min, zero hits for 15/24 participants**, and a deliverable
+lead of only ~60–90 ms. The calibrated window-classifier is **not** a useful continuous early-warning detector.
+
+## 9B. Phase 5B scoring audit (external-review verification; `phase5b_audit.py`)
+Frozen alarms regenerated deterministically on run 3 at the stored thresholds and **re-scored**;
+original P0 counts reproduced **bit-exact** (144/144 rows). Prior outputs preserved; only confirmed
+implementation errors fixed minimally. (`phase5b_audit_rescore.csv`, `phase5b_audit_warns.csv`,
+`phase5b_part1_corrected.csv`)
+
+**(1) Timing masks — all 5 reference measurements reproduced exactly (sub-02–25, run 3):**
+first-rep-word→trial_end 177.27 · annotated spoken tokens (repetition+syllabification) 118.37 ·
+last-listening-end→cue 27.36 · cue→onset 5.16 · fixation 16.02 min. Root causes: the `speech` mask
+`[first_rep_word, trial_end]` is the **overt-production region** (the task has a 3rd overt phase —
+*paced syllabification*, confirmed in `eeg.json`), of which 58.9 min is inter-token pauses, not
+vocalization; fixation was a hardcoded 1.5 s (fixed → annotated ~2.0 s). The denominator was *not*
+wrong (it already excluded via trial_end); the errors were the **"speech" label** and the fixation
+**FA categorization**.
+
+**(2) Rescore — original (P0) vs corrected (P2, spoken-token exclusion; inter-token pauses become eligible negatives), 95% participant-bootstrap CI:**
+| model | tgt | hits/480 | recall [95% CI] | P0 FA/elig-min | P2 FA/elig-min | prec_elig P0→P2 | prec_all |
+|---|---|---|---|---|---|---|---|
+| 4ch | 0.5 | 6 | 0.013 [0.000,0.033] | 0.36 [0.20,0.55] | 0.30 [0.16,0.47] | 0.146→0.130 | 0.056 |
+| 4ch | 1.0 | 13 | 0.027 [0.002,0.060] | 0.73 [0.40,1.15] | 0.66 [0.39,1.00] | 0.155→0.129 | 0.056 |
+| 4ch | 2.0 | 25 | 0.052 [0.017,0.096] | 1.72 [1.13,2.36] | 1.64 [1.11,2.21] | 0.131→0.103 | 0.047 |
+| EOG | 2.0 | 32 | 0.067 [0.033,0.106] | 2.07 [1.59,2.55] | 2.19 [1.71,2.65] | 0.138→0.099 | 0.035 |
+
+Recall is **policy-independent** (exclusion masks don't affect hit matching). Under P2, 53 extra 4ch@2.0
+alarms fall in production-region **task pauses** (FA/min there 1.46 ≈ the clean-negative rate) — the
+firing is **not speech-locked**. All-emitted-alarm precision is 2–6 % (most alarms land during speech/task).
+
+**(3) Threshold fallback — verified & benign.** No-candidate-meets-FA fallback to θ=0.98 fired 8/24
+(4ch@0.5), 2/24 (4ch@1.0), 2/24 (EOG@0.5), 0 at target 2.0. Selection is OOF (run1↔run2) — **no run-3
+leakage**. On run 3 those subs give **0 hits but still emit FA** (4ch@0.5: 15 FA), so the fallback is
+mildly *pessimistic*, never inflates recall. Cleaner would be to select the **disabled detector**
+(recall 0, FA 0) when the OOF target is unachievable; it would marginally *lower* reported FA, not raise recall.
+
+**(4) Latency — double-subtraction corrected (see §9 Part 6).** Pooled hit-level warning (4ch@2.0)
+median **86 ms (IQR 108)**; participant median-of-medians **71 ms** — reported separately. Recall over
+all 480 onsets at ≥50/100/200/300 ms = 0.035/0.023/0.008/0.004 (4ch@2.0). Processing delays (~170 ms)
+are already in the alarm time; the deliverable lead is the measured ~60–90 ms.
+
+**Does any conclusion change? No.** Recall 1–7 % at ≤2 FA/min and 15/24 zero-hit are unchanged; precision
+is marginally lower under the stricter P2 mask. Two interpretive errors are corrected (177 min ≠ vocalization;
+physiological lead ≠ 0) and one real bug fixed (fixation 1.5 s→2.0 s, affects only FA categorization, not
+recall/total-FA). **Outstanding limitations:** no participant audio → onset labels unverifiable; the
+pre-onset signal's origin (neural intent vs preparatory EMG / cue timing) remains unresolved; syllabification
+is overt speech, so "eligible negatives" during its pauses are a conservative but imperfect proxy.
 
 ## Interpretation discipline (held throughout)
 Cue-occurrence AUROC 1.0 shows the task is temporally confounded; it does NOT prove the
