@@ -159,11 +159,12 @@ def extract_and_save(sub):
 
 
 def merge_log(logs, rec):
-    """Upsert a verification record, but NEVER let a metadata-less skip/ERROR overwrite a complete record.
-    (A bare {sub,status:'skip'} clobbering valid rows is what produced the blank verify_log lines.)
-    A record counts as complete once it carries n_trials."""
+    """Upsert a verification record. A bare {sub,status:'skip'} (the pool worker's fresh-cache return) must
+    NEVER overwrite an existing complete record — that is what produced the blank verify_log lines. But a
+    genuine failure (status='ERROR', or a complete record with *_ok False) ALWAYS lands, so real verification
+    failures are preserved rather than masked by a stale prior record."""
     prev = next((l for l in logs if l.get("sub") == rec.get("sub")), None)
-    if prev is not None and rec.get("n_trials") is None and prev.get("n_trials") is not None:
+    if prev is not None and rec.get("status") == "skip" and prev.get("n_trials") is not None:
         return logs
     return [l for l in logs if l.get("sub") != rec.get("sub")] + [rec]
 
@@ -183,9 +184,10 @@ def verify_participant(sub):
             vlog[f"{tag}_rows"] = 0; vlog[f"{tag}_ok"] = False; continue
         c = pd.read_csv(f)
         keys_uniq = not c.duplicated(keys).any()
-        cols_ok = all(col in c.columns for col in FCOLS)
+        fset = {col for col in c.columns if col.startswith("f") and col[1:].isdigit()}
+        cols_exact = fset == set(FCOLS)                    # EXACT feature-column set (no missing, no extra)
         meta_ok = all(col in c.columns for col in meta)
-        finite = bool(np.isfinite(c[FCOLS].to_numpy()).all()) if cols_ok else False
+        finite = bool(np.isfinite(c[FCOLS].to_numpy()).all()) if set(FCOLS) <= fset else False
         labels_ok = set(pd.unique(c["label"])) <= {0, 1}
         if tag == "p2":
             labels_ok = bool(labels_ok and set(pd.unique(c["cue_occurred"])) <= {0, 1}
@@ -193,12 +195,19 @@ def verify_participant(sub):
                              and (c.loc[c.wtype.isin(["easy", "anticip"]), "label"] == 0).all())
         m = c.merge(regen, on=keys, suffixes=("_c", "_r"))
         aligned = len(m) == len(c) == len(regen)
+        # compare the ACTUAL metadata VALUES cached vs regenerated (not just static validity)
+        cmp_cols = {"p2": ["label", "cue_occurred"], "p5": ["label", "rt"]}[tag]
+        meta_match = bool(aligned and all(
+            np.allclose(pd.to_numeric(m[f"{col}_c"]).fillna(-9).to_numpy(),
+                        pd.to_numeric(m[f"{col}_r"]).fillna(-9).to_numpy(), atol=1e-6)
+            for col in cmp_cols if f"{col}_c" in m.columns and f"{col}_r" in m.columns))
         md = float(np.abs(m[[f"{x}_c" for x in FCOLS]].to_numpy()
-                          - m[[f"{x}_r" for x in FCOLS]].to_numpy()).max()) if aligned and cols_ok else -1.0
-        vlog.update({f"{tag}_rows": len(c), f"{tag}_keys_uniq": keys_uniq, f"{tag}_cols_ok": cols_ok,
+                          - m[[f"{x}_r" for x in FCOLS]].to_numpy()).max()) if aligned and set(FCOLS) <= fset else -1.0
+        vlog.update({f"{tag}_rows": len(c), f"{tag}_keys_uniq": keys_uniq, f"{tag}_cols_exact": cols_exact,
                      f"{tag}_finite": finite, f"{tag}_labels_ok": labels_ok, f"{tag}_meta_ok": meta_ok,
-                     f"{tag}_maxabs": md,
-                     f"{tag}_ok": bool(keys_uniq and cols_ok and meta_ok and finite and labels_ok and aligned and 0 <= md < 1e-6)})
+                     f"{tag}_meta_match": meta_match, f"{tag}_maxabs": md,
+                     f"{tag}_ok": bool(keys_uniq and cols_exact and meta_ok and finite and labels_ok
+                                       and meta_match and aligned and 0 <= md < 1e-6)})
     return vlog
 
 

@@ -165,6 +165,11 @@ for b in (20, 40):  # difference-in-improvements: does 4ch gain more from calibr
     d4 = DmA[("4ch", b)]; de = DmA[("EOG", b)]; common = d4.index.intersection(de.index)
     di = (d4[common] - de[common]).dropna(); lo, hi = _adboot(di)
     print(f"  difference-in-improvements (4ch D-A) minus (EOG D-A) b{b}: n={len(di)} mean={di.mean():+.3f} boot95=[{lo:+.3f},{hi:+.3f}]")
+# personalized (D) 4ch vs EOG endpoint at 40 trials — predictive-performance contrast (NOT an equivalence claim)
+d4b = R[(R.montage == "4ch") & (R.strat == "D") & (R.budget == 40)].set_index("target").auc
+deb = R[(R.montage == "EOG") & (R.strat == "D") & (R.budget == 40)].set_index("target").auc
+cm = d4b.index.intersection(deb.index); dd = (d4b[cm] - deb[cm]).dropna(); lo, hi = _adboot(dd)
+print(f"  personalized (D) 4ch-EOG at b40 (D 4ch {d4b.mean():.3f} vs EOG {deb.mean():.3f}): n={len(dd)} mean={dd.mean():+.3f} boot95=[{lo:+.3f},{hi:+.3f}]")
 
 # learning-curve plots
 fig, ax = plt.subplots(1, 2, figsize=(13, 5))

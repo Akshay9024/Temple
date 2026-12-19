@@ -139,6 +139,14 @@ def report():
     cA = _conc(D, "4ch", "A"); cB = _conc(D, "4ch", "B")
     pA = cA.groupby(level=0).mean(); pB = cB.groupby(level=0).mean(); diff = pB - pA; npair = cA.groupby(level=0).size()
     print(f"  pooled ΔB-A = {cB.mean() - cA.mean():+.3f} (B {int((cB == 1).sum())}/{len(cB)} vs A {int((cA == 1).sum())}/{len(cA)}); macro(all {len(diff)})={diff.mean():+.3f}")
+    # paired-POOLED ΔB-A, 50k participant-cluster bootstrap (resample subjects, retain all their pairs)
+    rbp = np.random.default_rng(0)
+    gA = {s: cA[cA.index == s].values for s in cA.index.unique()}; gB = {s: cB[cB.index == s].values for s in cB.index.unique()}; ks = list(gA)
+    bp = []
+    for _ in range(50000):
+        pk = rbp.choice(ks, len(ks), True)
+        bp.append(np.concatenate([gB[k] for k in pk]).mean() - np.concatenate([gA[k] for k in pk]).mean())
+    print(f"  paired-POOLED ΔB-A cluster50k=[{np.percentile(bp,2.5):+.3f},{np.percentile(bp,97.5):+.3f}] (macro kept separately below)")
     for k in (2, 3):
         keep = npair[npair >= k].index; sub = diff.loc[keep]; lo, hi = _clci(sub)
         print(f"      >={k} pairs: subs={len(keep)} macro={sub.mean():+.3f} [{lo:+.3f},{hi:+.3f}]")

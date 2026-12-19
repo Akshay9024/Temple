@@ -195,7 +195,7 @@ def report():
     print("  of zero information; montage-difference CIs spanning 0 indicate not-distinguishable, NOT equivalence.")
 
     # ---- §10.3(2) robustness: 50k participant-cluster bootstrap + >=2/>=3-pair sensitivity + single-pair contribution ----
-    rb = np.random.default_rng(0)
+    rb = np.random.default_rng(0); rbp = np.random.default_rng(0)
     d = A[A.horizon == 0.25]
     def _clci(per, nb=50000):
         idx = per.index.values
@@ -206,7 +206,10 @@ def report():
         c = (d[f"p_fast_{m}"] > d[f"p_slow_{m}"]).astype(float); c[d[f"p_fast_{m}"] == d[f"p_slow_{m}"]] = 0.5
         per = d.assign(c=c).groupby("sub").c.mean(); npair = d.groupby("sub").size()
         lo, hi = _clci(per)
-        print(f"  {m}: pooled={c.mean():.3f} ({int((c == 1).sum())}/{len(c)}) macro(all {per.size})={per.mean():.3f} [cluster50k {lo:.3f},{hi:.3f}]")
+        print(f"  {m}: pooled={c.mean():.3f} ({int((c == 1).sum())}/{len(c)}) macro(all {per.size})={per.mean():.3f} [macro cluster50k {lo:.3f},{hi:.3f}]")
+        gc = {s: g["c"].values for s, g in d.assign(c=c).groupby("sub")}; ks = list(gc)
+        bp = [np.concatenate([gc[k] for k in rbp.choice(ks, len(ks), True)]).mean() for _ in range(50000)]
+        print(f"      POOLED cluster50k=[{np.percentile(bp,2.5):.3f},{np.percentile(bp,97.5):.3f}] (resample subjects, retain all their pairs)")
         for k in (2, 3):
             keep = npair[npair >= k].index; sub = per.loc[keep]; lo, hi = _clci(sub)
             print(f"      >={k} pairs: subs={len(keep)} macro={sub.mean():.3f} [{lo:.3f},{hi:.3f}]")
