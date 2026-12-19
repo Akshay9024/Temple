@@ -84,11 +84,11 @@ for t in pool:
 wp = np.mean([within[s] for s in pool]); ca = np.mean([crossall[s] for s in pool]); a3 = np.mean([A_run3[s] for s in pool])
 paired = np.mean([within[s]-crossall[s] for s in pool])
 print(f"  within mean (25)= {np.mean(list(within.values())):.3f}; within mean (pool 24)= {wp:.3f}")
-print(f"  cross LOSO all-runs mean (24)= {ca:.3f}  <- matches Part-A 0.503")
-print(f"  Strategy-A run3-only mean (24)= {a3:.3f}  <- matches Phase-4B 0.478")
-print(f"  paired within-cross(all-runs) mean (24)= {paired:+.3f}  (= 0.212; (wp-ca)={wp-ca:+.3f})")
-print("  => 0.212 is the PAIRED mean over 24 pool participants; 0.713/0.503 are over 25/24 and are means-of-means.")
-print("  => LOSO(0.503) tests ALL target runs; Strategy-A(0.478) tests run-3 only -> different test sets.")
+print(f"  cross LOSO all-runs mean (24)= {ca:.3f}  (pre-cache-fix value was 0.503)")
+print(f"  Strategy-A run3-only mean (24)= {a3:.3f}  (pre-cache-fix value was 0.478)")
+print(f"  paired within-cross(all-runs) mean (24)= {paired:+.3f}  (pre-cache-fix +0.212; (wp-ca)={wp-ca:+.3f})")
+print("  => the paired mean is over the 24 pool participants (sub-01 excluded); the within mean differs for n=25 vs n=24.")
+print("  => LOSO tests ALL target runs; Strategy-A tests run-3 only -> different test sets, not directly comparable.")
 
 # ===== (2) Strategy C: unweighted vs class-weighted adaptation (full metrics) =====
 print("\n######## (2) STRATEGY C — class-weight fix (full metrics, 4ch, budgets) ########")

@@ -234,7 +234,6 @@ def report():
         c = 100 * B.contam_win / max(B.contam_tot, 1); ca = 100 * B.contam_alarm / max(B.contam_tot, 1)
         print(f"  CONTAMINATION of raw null detections: window crosses real onset={c:.1f}%, matched alarm post-onset={ca:.1f}%.")
         print(f"  => raw and capped nulls are NOT exchangeable (different opportunity); reported as DESCRIPTIVE only.")
-        print(f"  Poisson reference (illustrative only, ignores cue clustering): ~1.42% at 1.72 FA/min")
 
     if (RES / "phase6a_expB2_eqop.csv").exists():
         E = pd.read_csv(RES / "phase6a_expB2_eqop.csv")
@@ -246,18 +245,21 @@ def report():
                 assert E[nonoverlap_col].all(), "B3 slow interval must not overlap slow's own positive"
             c = np.where(E[fcol] > E[scol], 1.0, np.where(E[fcol] == E[scol], 0.5, 0.0))
             per = pd.Series(c, index=E["sub"]).groupby(level=0).mean()
-            bs = [per.loc[rng.choice(per.index.values, len(per), True)].mean() for _ in range(2000)]
+            gc = {k: v.values for k, v in pd.Series(c, index=E["sub"]).groupby(level=0)}; ks = list(gc)
+            bp = [np.concatenate([gc[k] for k in rng.choice(ks, len(ks), True)]).mean() for _ in range(50000)]   # pooled: resample subs, keep all their pairs
+            bm = [per.loc[rng.choice(ks, len(ks), True)].mean() for _ in range(50000)]                           # macro: resample subs, mean of sub means
             both = int((E[fcol] & E[scol]).sum()); fo = int((E[fcol] & ~E[scol].astype(bool)).sum())
             so = int((~E[fcol].astype(bool) & E[scol]).sum()); ne = int((~E[fcol].astype(bool) & ~E[scol].astype(bool)).sum())
             print(f"  {title}")
             print(f"    pairs={len(E)} subs={per.size} | fast-only={fo} slow-only={so} both={both} neither={ne} | informative={fo+so}")
-            print(f"    concordance pooled={c.mean():.3f} macro={per.mean():.3f} [95%CI {np.percentile(bs,2.5):.3f},{np.percentile(bs,97.5):.3f}] "
+            print(f"    concordance POOLED={c.mean():.3f} [cluster50k {np.percentile(bp,2.5):.3f},{np.percentile(bp,97.5):.3f}] | "
+                  f"MACRO={per.mean():.3f} [cluster50k {np.percentile(bm,2.5):.3f},{np.percentile(bm,97.5):.3f}] "
                   f"| paired firing-rate diff fast-slow={E[fcol].mean()-E[scol].mean():+.3f}")
         print("\n#### Experiment B2 — equal-opportunity control, interval [RT_fast-500, RT_fast) (slow OVERLAPS own positive — descriptive) ####")
         eqop_block("fast_det", "slow_det", "B2 (ends at RT_fast):")
         print("\n#### Experiment B3 — equal-opportunity control, interval [RT_fast-500, RT_fast-250) (250ms, slow NON-overlapping) ####")
         eqop_block("fast_det3", "slow_det3", "B3 (ends at RT_fast-250):", nonoverlap_col="s3_nonoverlap")
-        print("    estimand: P(fire|imminent)-P(fire|matched-later), cue-elapsed time & 250ms window held equal; 0.5=no effect. Descriptive (underpowered).")
+        print("    estimand: P(fire|imminent)-P(fire|matched-later), cue-elapsed time & 250ms window held equal; 0.5 = reference value for no fast/slow difference. Descriptive (underpowered).")
 
 
 if __name__ == "__main__":

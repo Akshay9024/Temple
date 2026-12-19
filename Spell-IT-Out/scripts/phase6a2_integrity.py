@@ -203,8 +203,9 @@ def cue():
     print(f"    Model B positive [onset-750,-250)ms: cue-inside={B_in*100:.0f}%  cue-occurred-by-end={B_end*100:.0f}%")
     print(f"  eval windows (h=250 matched pairs, fast+slow, n={ev_n}):")
     print(f"    decision window [end-500,end)ms  : cue-inside={100*ev_in/ev_n:.0f}%  cue-occurred-by-end={100*ev_end/ev_n:.0f}%")
-    print("  (cue INCLUSION is what lets Model B lean on the cue ERP; on cue-matched eval windows it is ~equal for")
-    print("   fast and slow, so that shortcut cancels. Measured timestamps only; no ERP-causation claim.)")
+    print("  (cue INCLUSION differs between Model A and B training windows, so a cue-evoked-response contribution to Model B")
+    print("   cannot be excluded; on the matched eval windows inclusion is near-universal for both fast and slow trials.")
+    print("   Measured timestamps only — no claim about what either model learned, and no ERP-causation claim.)")
 
 
 if __name__ == "__main__":

@@ -3,9 +3,10 @@ budgets {0,5,10,20,40} chronological nested, montages 4ch/2ch/EOG. Cached featur
 Adaptation lambda is FIXED at 0.1 (LAM below): the earlier leaky global `pick_lambda` (which scored one lambda
 on run-3 of sub-02..09 who were then evaluated -> a mild target-run-3 leak for Strategy C) is REMOVED. The
 nested source-only selection (`phase4c_nested.py`) also returns lambda*=0.1 for all 24 (grid floor,
-boundary-clamped), so the corrected Strategy C neither leaks nor beats D: C ≈ D (not the earlier "D>C").
-Strategy-C adaptation loss is class-weighted (population LR is class-balanced). All strategies select on
-source/train only.
+boundary-clamped), so the corrected Strategy C no longer leaks. The measured C−D gap is small (see the paired
+output below) and is entangled with C's different regularization scaling, so these data do not separate
+population pretraining from from-scratch training. Strategy-C adaptation loss is class-weighted (population LR
+is class-balanced). All strategies select on source/train only.
 """
 from pathlib import Path
 import numpy as np

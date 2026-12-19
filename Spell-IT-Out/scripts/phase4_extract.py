@@ -169,6 +169,30 @@ def merge_log(logs, rec):
     return [l for l in logs if l.get("sub") != rec.get("sub")] + [rec]
 
 
+META_CMP = {"p2": {"num": ["label", "cue_occurred"], "txt": ["sentence"]},
+            "p5": {"num": ["label", "rt", "prep_orig", "prep_corr", "lastlw_dur"], "txt": ["sentence"]}}
+
+
+def meta_mismatch(m, spec):
+    """Metadata columns whose cached values differ from the regenerated ones, plus the count of cells that are
+    legitimately missing in BOTH. Numeric: the NaN pattern must be identical (prep_*/lastlw_dur are NaN when a
+    trial has no listening word — that must be missing in the cache AND the regeneration) and the finite
+    values allclose. Text: exact equality with missing -> 'NA' (the extractor's no-stimulus sentinel; read_csv
+    parses a literal 'NA' as NaN). A column absent on either side is a mismatch, never silently skipped."""
+    bad, n_nan = [], 0
+    for col in spec["num"] + spec["txt"]:
+        if f"{col}_c" not in m.columns or f"{col}_r" not in m.columns:
+            bad.append(col); continue
+        if col in spec["num"]:
+            a = m[f"{col}_c"].astype(float).to_numpy(); b = m[f"{col}_r"].astype(float).to_numpy()
+            na, nb = np.isnan(a), np.isnan(b); n_nan += int((na & nb).sum())
+            if not (np.array_equal(na, nb) and np.allclose(a[~na], b[~nb], atol=1e-6)):
+                bad.append(col)
+        elif not m[f"{col}_c"].fillna("NA").astype(str).equals(m[f"{col}_r"].fillna("NA").astype(str)):
+            bad.append(col)
+    return bad, n_nan
+
+
 def verify_participant(sub):
     """Full verification record WITHOUT trusting the cache: regenerate p2/p5 from the current raw with the
     frozen extractor (header + trial counts come from here), then validate the STORED cache against it —
@@ -196,16 +220,14 @@ def verify_participant(sub):
         m = c.merge(regen, on=keys, suffixes=("_c", "_r"))
         aligned = len(m) == len(c) == len(regen)
         # compare the ACTUAL metadata VALUES cached vs regenerated (not just static validity)
-        cmp_cols = {"p2": ["label", "cue_occurred"], "p5": ["label", "rt"]}[tag]
-        meta_match = bool(aligned and all(
-            np.allclose(pd.to_numeric(m[f"{col}_c"]).fillna(-9).to_numpy(),
-                        pd.to_numeric(m[f"{col}_r"]).fillna(-9).to_numpy(), atol=1e-6)
-            for col in cmp_cols if f"{col}_c" in m.columns and f"{col}_r" in m.columns))
+        bad, n_nan = meta_mismatch(m, META_CMP[tag]) if aligned else (["<unaligned>"], 0)
+        meta_match = bool(aligned and not bad)
         md = float(np.abs(m[[f"{x}_c" for x in FCOLS]].to_numpy()
                           - m[[f"{x}_r" for x in FCOLS]].to_numpy()).max()) if aligned and set(FCOLS) <= fset else -1.0
         vlog.update({f"{tag}_rows": len(c), f"{tag}_keys_uniq": keys_uniq, f"{tag}_cols_exact": cols_exact,
                      f"{tag}_finite": finite, f"{tag}_labels_ok": labels_ok, f"{tag}_meta_ok": meta_ok,
-                     f"{tag}_meta_match": meta_match, f"{tag}_maxabs": md,
+                     f"{tag}_meta_match": meta_match, f"{tag}_meta_diff": ";".join(bad) or "none",
+                     f"{tag}_meta_nan_matched": n_nan, f"{tag}_maxabs": md,
                      f"{tag}_ok": bool(keys_uniq and cols_exact and meta_ok and finite and labels_ok
                                        and meta_match and aligned and 0 <= md < 1e-6)})
     return vlog
