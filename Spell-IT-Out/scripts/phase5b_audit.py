@@ -176,6 +176,67 @@ def report():
                   f"recall@>=50/100/200/300ms={r[50]/on:.3f}/{r[100]/on:.3f}/{r[200]/on:.3f}/{r[300]/on:.3f}")
 
 
+def worker_oof(sub):
+    """Recompute the actual OOF calibration curves (run1<->run2 pooled) per model, per threshold."""
+    cal = P.base[sub]; r1 = cal[cal.run == 1]; r2 = cal[cal.run == 2]
+    F1, tv1, _ = C.stream(sub, 1); F2, tv2, _ = C.stream(sub, 2)
+    tl1 = P.timeline(P.events(sub, 1)); tl2 = P.timeline(P.events(sub, 2))
+    ntg = len(tl1[0]) + len(tl2[0]); out = []
+    for m, idx in C.MODELS.items():
+        cols = C.COLS[m]
+        scA, lrA = C.fit(r1, cols); prob2 = lrA.predict_proba(scA.transform(F2[:, idx]))[:, 1]
+        scB, lrB = C.fit(r2, cols); prob1 = lrB.predict_proba(scB.transform(F1[:, idx]))[:, 1]
+        for th in C.GRID:
+            _, d1, _, f1, n1, _ = C.eval_thr(prob1, tv1, tl1, th)
+            _, d2, _, f2, n2, _ = C.eval_thr(prob2, tv2, tl2, th)
+            out.append(dict(sub=sub, model=m, thr=round(float(th), 2),
+                            oof_sens=(d1 + d2) / ntg, oof_fa=(sum(f1.values()) + sum(f2.values())) / (n1 + n2)))
+    return out
+
+
+def oof():
+    from concurrent.futures import ProcessPoolExecutor
+    rows = []
+    with ProcessPoolExecutor(max_workers=6) as ex:
+        for r in ex.map(worker_oof, SUBS):
+            rows += r; print("  done", r[0]["sub"], flush=True)
+    O = pd.DataFrame(rows); O.to_csv(RES / "phase5b_oof_curves.csv", index=False)
+    print("[oof] saved phase5b_oof_curves.csv"); oof_report(O)
+
+
+def oof_report(O=None):
+    if O is None:
+        O = pd.read_csv(RES / "phase5b_oof_curves.csv")
+    A = pd.read_csv(RES / "phase5b_audit_rescore.csv"); A["target"] = A["target"].astype(str)
+    stored = pd.read_csv(RESULTS); stored["target"] = stored["target"].astype(str)
+    print(f"\n#### Threshold-fallback verification from ACTUAL OOF curves ####")
+    for m in ["4ch_b40", "EOG_b40"]:
+        for tgt in [0.5, 1.0, 2.0]:
+            fb = []; feas_sel = {}; val = 0
+            for s in SUBS:
+                c = O[(O["sub"] == s) & (O.model == m)].sort_values("thr")
+                feasible = c[c.oof_fa <= tgt]
+                infeasible = len(feasible) == 0  # even min-FA (highest thr) OOF FA > target
+                if infeasible:
+                    fb.append(s)
+                else:
+                    sel = feasible.loc[feasible.oof_sens.idxmax()].thr  # max sens among feasible
+                    feas_sel[s] = sel
+                st = stored[(stored["sub"] == s) & (stored.model == m) & (stored.target == str(tgt))].thr.iloc[0]
+                exp = 0.98 if infeasible else feas_sel[s]
+                val += abs(round(exp, 2) - round(float(st), 2)) < 1e-9
+            # sensitivity: disable infeasible detectors (0 hits / 0 FA for those subs)
+            d = A[(A.model == m) & (A.target == str(tgt))]
+            hits_all = d.hits0.sum(); fa_all = d.fa0.sum(); neg_all = d.neg0_min.sum()
+            dd = d[~d["sub"].isin(fb)]
+            hits_dis = dd.hits0.sum(); fa_dis = dd.fa0.sum(); neg_dis = dd.neg0_min.sum()
+            print(f"  {m} tgt={tgt}: fallback(infeasible@OOF)={len(fb)}/24 {sorted(fb) if fb else ''} "
+                  f"| selection matches stored thr: {val}/24")
+            print(f"      as-run(θ=0.98 kept): recall={hits_all/480:.3f} FA/min={fa_all/neg_all:.2f} | "
+                  f"disable-infeasible: recall={hits_dis/480:.3f} FA/min={fa_dis/neg_dis:.2f} "
+                  f"(Δrecall={hits_dis/480-hits_all/480:+.3f}, Δhits={hits_dis-hits_all}, ΔFA={fa_dis-fa_all})")
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "report"
-    {"part1": part1, "rescore": rescore, "report": report}[mode]()
+    {"part1": part1, "rescore": rescore, "report": report, "oof": oof, "oof_report": oof_report}[mode]()

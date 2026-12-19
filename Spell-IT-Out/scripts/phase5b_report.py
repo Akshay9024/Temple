@@ -53,9 +53,9 @@ print(f"  unmatched alarms per TOTAL recording minute: {d.unmatched.sum()/P1.dur
 print("\n######## (6) latency / causality accounting ########")
 import json; lat = json.load(open(OUT/"phase5_latency.json"))
 ema_delay = (1-0.3)/0.3*25  # ~58 ms mean EMA lag (alpha=0.3, 25 ms hop)
-print(f"  computation/update: median={lat['median_ms']:.2f}ms p95={lat['p95_ms']:.2f}ms p99={lat['p99_ms']:.2f}ms (measured)")
-print(f"  processing delays ALREADY folded into the alarm timestamp (do NOT subtract again): EMA ~{ema_delay:.0f}ms +"
-      f" causal-filter group delay (bandpass ~28ms + slow-feature 5Hz lowpass ~85ms @1Hz) + {lat['median_ms']:.0f}ms compute + up to 25ms hop.")
-print("  => the measured warning IS the delivered end-to-end lead; the underlying signal led onset by warning + ~170ms, not ~0.")
+print(f"  computation/update (benchmarked separately): median={lat['median_ms']:.2f}ms p95={lat['p95_ms']:.2f}ms p99={lat['p99_ms']:.2f}ms")
+print(f"  warning is a SIMULATED ALGORITHMIC quantity: alarms timestamped by window-end time E/sf in offline replay.")
+print(f"  EMA (~{ema_delay:.0f}ms) and causal filtering shape the decision timestamp; acquisition / real compute / output-delivery")
+print("  latencies are unmeasured here. No physiological-lead claim is made (neither ~0 nor warning+delays).")
 print("  causality verified: window ends <= decision time (asserted in stream()); streaming feats == training feats (max|Δ|=0);")
 print("  ground-truth annotations used ONLY for offline scoring (matching/FA), never in filtering/inference/refractory/suppression.")
