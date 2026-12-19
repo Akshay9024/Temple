@@ -4,6 +4,8 @@ Modes:
   rescore regenerate run-3 alarms deterministically at the FROZEN thresholds (phase5b_results.csv) and
           rescore under the ORIGINAL (P0) and CORRECTED (P2) exclusion policies. Parallel (6 workers).
   report  aggregate the rescore CSVs: P0 vs P2, participant-bootstrap 95% CIs, pooled hit-level warnings.
+rescore/report take an optional 2nd argument: `frozen` (default; 4ch+EOG, phase5b_audit_*) or `2ch`
+(4ch reference + Cz/C3 2ch from phase5b_2ch_results.csv -> phase5b_2ch_*; adds paired 2ch-4ch participant bootstrap).
 
 P0 = deployed scorer (speech-excluded = [first_repetition_word, trial_end]; fixation guessed 1.5 s).
 P2 = speech-excluded = union of annotated spoken tokens (repetition_word + syllabification_syllable,
@@ -21,6 +23,8 @@ GUARD = 0.1
 RES = Path(__file__).resolve().parent.parent / "results"
 RESULTS = RES / "phase5b_results.csv"
 SUBS = [f"sub-{i:02d}" for i in range(2, 26)]
+SETS = {"frozen": dict(models=C.FROZEN, results=RESULTS, stem="phase5b_audit"),
+        "2ch": dict(models=("4ch_b40", "2ch_b40"), results=RES / "phase5b_2ch_results.csv", stem="phase5b_2ch")}
 
 
 def _union(ivs):
@@ -107,13 +111,14 @@ def _score_p2(al, tgt, fix_real, lis, read_gap, prep, prod, spoken, t0, t1):
     return det, warns, fa, max(neg, 1e-6) / 60, exp
 
 
-def run_sub(sub):
-    frozen = pd.read_csv(RESULTS); frozen["target"] = frozen["target"].astype(str)
+def run_sub(sub, S):
+    frozen = pd.read_csv(S["results"]); frozen["target"] = frozen["target"].astype(str)
     c12 = P.base[sub][P.base[sub].run.isin([1, 2])]
     F3, tv3, dur3 = C.stream(sub, 3)
     tgt, fix15, lis, prep, speech, fix_real, read_gap, spoken = masks(sub)
     t0, t1 = tv3[0], tv3[-1]; out = []; warns_d = []
-    for m, idx in C.MODELS.items():
+    for m in S["models"]:
+        idx = C.MODELS[m]
         scD, lrD = C.fit(c12, C.COLS[m]); prob3 = lrD.predict_proba(scD.transform(F3[:, idx]))[:, 1]
         for t in ["0.5", "1.0", "2.0"]:
             thr = float(frozen[(frozen["sub"] == sub) & (frozen.model == m) & (frozen.target == t)].thr.iloc[0])
@@ -128,21 +133,21 @@ def run_sub(sub):
     return out, warns_d
 
 
-def rescore():
+def rescore(S):
     from concurrent.futures import ProcessPoolExecutor
     rows = []; wd = []
     with ProcessPoolExecutor(max_workers=6) as ex:
-        for r, w in ex.map(run_sub, SUBS):
+        for r, w in ex.map(run_sub, SUBS, [S] * len(SUBS)):
             rows += r; wd += w; print("  done", r[0]["sub"], flush=True)
-    pd.DataFrame(rows).to_csv(RES / "phase5b_audit_rescore.csv", index=False)
-    pd.DataFrame(wd).to_csv(RES / "phase5b_audit_warns.csv", index=False)
-    print("[rescore] saved phase5b_audit_rescore.csv + phase5b_audit_warns.csv")
+    pd.DataFrame(rows).to_csv(RES / f"{S['stem']}_rescore.csv", index=False)
+    pd.DataFrame(wd).to_csv(RES / f"{S['stem']}_warns.csv", index=False)
+    print(f"[rescore] saved {S['stem']}_rescore.csv + {S['stem']}_warns.csv")
 
 
-def report():
+def report(S):
     rng = np.random.default_rng(0)
-    A = pd.read_csv(RES / "phase5b_audit_rescore.csv"); A["target"] = A["target"].astype(str)
-    W = pd.read_csv(RES / "phase5b_audit_warns.csv"); W["target"] = W["target"].astype(str)
+    A = pd.read_csv(RES / f"{S['stem']}_rescore.csv"); A["target"] = A["target"].astype(str)
+    W = pd.read_csv(RES / f"{S['stem']}_warns.csv"); W["target"] = W["target"].astype(str)
 
     def ci(d, num, den, n=2000):
         g = d.groupby("sub")[[num, den]].sum(); subs = g.index.values; v = []
@@ -155,7 +160,7 @@ def report():
         print(f"\n#### {pol} ####")
         print(f"{'model':8} {'tgt':4} {'hits':>4} {'FA':>4} {'recall[95CI]':>20} {'FA/elig-min[95CI]':>21} "
               f"{'unmatch/recmin':>13} {'prec_elig':>9} {'prec_all':>8}")
-        for mod in ["4ch_b40", "EOG_b40"]:
+        for mod in S["models"]:
             for t in ["0.5", "1.0", "2.0"]:
                 d = A[(A.model == mod) & (A.target == t)]; on = d.n_onsets.sum(); hh = d[h].sum(); ff = d[fa].sum()
                 ng = d[neg].sum(); al = d.n_alarms.sum()
@@ -165,7 +170,7 @@ def report():
                 print(f"{mod:8} {t:4} {hh:4d} {ff:4d} {hh/on:7.3f}[{rl:.3f},{rh:.3f}] {ff/ng:8.2f}[{fl:.2f},{fh:.2f}] "
                       f"{(al-hh)/d.dur_min.sum():13.2f} {pe:9.3f} {hh/al if al else np.nan:8.3f}")
     print("\n#### pooled hit-level warnings (policy-independent) ####")
-    for mod in ["4ch_b40", "EOG_b40"]:
+    for mod in S["models"]:
         for t in ["0.5", "1.0", "2.0"]:
             w = W[(W.model == mod) & (W.target == t)].warn_ms.values; on = 480
             if not len(w): continue
@@ -179,7 +184,7 @@ def report():
     print("   budget = participant's FA/elig-min <= target (zero-alarm participants count); +detect = budget AND >=1 hit;")
     print("   +warn100 = budget AND >=1 hit with simulated warning >=100 ms. Hits/warnings are policy-independent; only the FA denominator differs.")
     print(f"   {'model':8} {'tgt':4} | {'P0 budget':>9} {'+detect':>8} {'+warn100':>9} | {'P2 budget':>9} {'+detect':>8} {'+warn100':>9}  (of {A['sub'].nunique()} participants)")
-    for mod in ["4ch_b40", "EOG_b40"]:
+    for mod in S["models"]:
         for t in ["0.5", "1.0", "2.0"]:
             d = A[(A.model == mod) & (A.target == t)]
             w100 = W[(W.model == mod) & (W.target == t) & (W.warn_ms >= 100)].groupby("sub").size()
@@ -189,6 +194,56 @@ def report():
                 ok = ((d[fa] / d[neg]) <= float(t) + 1e-12).to_numpy()
                 cells += [int(ok.sum()), int((ok & (d[h].to_numpy() >= 1)).sum()), int((ok & has_w).sum())]
             print(f"   {mod:8} {t:4} | {cells[0]:9d} {cells[1]:8d} {cells[2]:9d} | {cells[3]:9d} {cells[4]:8d} {cells[5]:9d}")
+    if "2ch_b40" in S["models"]:
+        paired(A, W)
+
+
+def paired(A, W, base="4ch_b40", alt="2ch_b40", B=50_000, seed=0):
+    """Paired participant-cluster bootstrap (B resamples of the 24 participants, identical for both montages,
+    all targets and all metrics). Pooled ratio-of-sums statistics; weighted pooled hit-level median warning."""
+    assert (A.hits0 == A.hits2).all()
+    n = len(SUBS); Cn = np.random.default_rng(seed).multinomial(n, np.full(n, 1 / n), size=B)
+
+    def ratio(num, den):
+        d = Cn @ den; return np.where(d > 0, (Cn @ num) / np.where(d > 0, d, 1), np.nan)
+
+    def wmed(w, si):
+        o = np.argsort(w, kind="stable"); v = w[o]; cw = np.cumsum(Cn[:, si[o]], axis=1); T = cw[:, -1]
+        lo = v[(cw >= np.ceil(T / 2)[:, None]).argmax(1)]; hi = v[(cw >= (np.floor(T / 2) + 1)[:, None]).argmax(1)]
+        return np.where(T > 0, (lo + hi) / 2, np.nan)
+
+    def ci(x): return np.nanpercentile(x, [2.5, 97.5])
+
+    print(f"\n#### PAIRED {alt} - {base}: participant-cluster bootstrap, B={B}, seed={seed}, identical resamples for both montages; "
+          f"pooled statistics; EXPLORATORY (no multiplicity adjustment across 3 targets x 7 metrics) ####")
+    print("   recall = hits/480; prec_all = hits/ALL emitted alarms; w>=100 = hits with simulated warning >=100 ms /480;")
+    print("   FA/min = pooled FA / pooled eligible minutes (P0 deployed scorer; P2 spoken-token +-100 ms guard);")
+    print("   med warn = pooled hit-level median (ms); zero-hit = participants (of 24) with no detected onset. Resample draws without a defined value are dropped.")
+    for t in ["0.5", "1.0", "2.0"]:
+        M = {}
+        for m in (base, alt):
+            d = A[(A.model == m) & (A.target == t)].set_index("sub").loc[SUBS]
+            w = W[(W.model == m) & (W.target == t)].copy(); w["si"] = w["sub"].map({s: i for i, s in enumerate(SUBS)})
+            n100 = w[w.warn_ms >= 100].groupby("sub").size().reindex(SUBS, fill_value=0).to_numpy(float)
+            on = d.n_onsets.to_numpy(float); h = d.hits0.to_numpy(float)
+            st = {"recall": (h, on), "prec_all": (h, d.n_alarms.to_numpy(float)), "w>=100": (n100, on),
+                  "FA/min P0": (d.fa0.to_numpy(float), d.neg0_min.to_numpy(float)),
+                  "FA/min P2": (d.fa2.to_numpy(float), d.neg2_min.to_numpy(float))}
+            r = {k: (a.sum() / b.sum() if b.sum() else np.nan, ratio(a, b)) for k, (a, b) in st.items()}
+            r["med warn"] = (np.median(w.warn_ms) if len(w) else np.nan,
+                             wmed(w.warn_ms.to_numpy(float), w.si.to_numpy(int)) if len(w) else np.full(B, np.nan))
+            z = (h == 0).astype(float); r["zero-hit"] = (z.sum(), Cn @ z)
+            M[m] = (r, h)
+        print(f"\n  target {t} FA/min    {base:>26} {alt:>26} {alt + '-' + base:>30}")
+        for k in ["recall", "prec_all", "w>=100", "med warn", "FA/min P0", "FA/min P2", "zero-hit"]:
+            (pb, db), (pa, da) = M[base][0][k], M[alt][0][k]; dd = da - db; f = 1 if k in ("med warn", "zero-hit") else 3 if k != "FA/min P0" and k != "FA/min P2" else 2
+            cb, ca, cd = ci(db), ci(da), ci(dd)
+            print(f"    {k:10} {pb:10.{f}f} [{cb[0]:.{f}f},{cb[1]:.{f}f}] {pa:10.{f}f} [{ca[0]:.{f}f},{ca[1]:.{f}f}] {pa - pb:+10.{f}f} [{cd[0]:+.{f}f},{cd[1]:+.{f}f}]"
+                  f"{'' if np.isfinite(dd).all() else f'  (valid draws {np.isfinite(dd).mean():.3f})'}")
+        hb, ha = M[base][1], M[alt][1]
+        print(f"    participants by detected onsets, {alt} vs {base}: more={int((ha > hb).sum())} equal={int((ha == hb).sum())} fewer={int((ha < hb).sum())}"
+              f" | participants contributing >=1 hit: {base}={int((hb > 0).sum())} {alt}={int((ha > 0).sum())}"
+              f" (med-warn intervals are degenerate when one participant supplies all hits)")
 
 
 def worker_oof(sub):
@@ -197,8 +252,8 @@ def worker_oof(sub):
     F1, tv1, _ = C.stream(sub, 1); F2, tv2, _ = C.stream(sub, 2)
     tl1 = P.timeline(P.events(sub, 1)); tl2 = P.timeline(P.events(sub, 2))
     ntg = len(tl1[0]) + len(tl2[0]); out = []
-    for m, idx in C.MODELS.items():
-        cols = C.COLS[m]
+    for m in C.FROZEN:
+        idx = C.MODELS[m]; cols = C.COLS[m]
         scA, lrA = C.fit(r1, cols); prob2 = lrA.predict_proba(scA.transform(F2[:, idx]))[:, 1]
         scB, lrB = C.fit(r2, cols); prob1 = lrB.predict_proba(scB.transform(F1[:, idx]))[:, 1]
         for th in C.GRID:
@@ -257,4 +312,5 @@ def oof_report(O=None):
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "report"
-    {"part1": part1, "rescore": rescore, "report": report, "oof": oof, "oof_report": oof_report}[mode]()
+    S = SETS[sys.argv[2] if len(sys.argv) > 2 else "frozen"]
+    {"part1": part1, "rescore": lambda: rescore(S), "report": lambda: report(S), "oof": oof, "oof_report": oof_report}[mode]()

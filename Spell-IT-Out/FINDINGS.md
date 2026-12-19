@@ -279,7 +279,7 @@ onsets detected (4.6 %)**, **8/480 (1.7 %) with ≥100 ms simulated warning**, a
 aggregate; 1.55 under P2), with **14/24 participants having zero hits**; simulated algorithmic warning, pooled
 median 71 ms (IQR 88). EOG-only is reported separately — at its own 2 FA/min target it detects 36/480 (7.5 %) but
 overshoots to 2.17 FA/min (P0). At these operating points the calibrated window-classifier is **not** a useful
-continuous early-warning detector.
+continuous early-warning detector. (A Cz/C3 two-channel replay under the identical protocol is in §9C.)
 
 ## 9B. Phase 5B scoring audit (external-review verification; `phase5b_audit.py`)
 Frozen alarms regenerated deterministically on run 3 at the stored thresholds and **re-scored**;
@@ -357,6 +357,74 @@ real bug fixed (fixation 1.5 s→2.0 s, affects only FA categorization, not reca
 limitations:** no participant audio → onset labels unverifiable; pre-onset signal origin (neural intent vs
 preparatory EMG / cue timing) unresolved; production-region pauses are not confirmed silence, so P2's
 "eligible negatives" there are a strict but imperfect proxy.
+
+## 9C. Phase 5B extension — personalized Cz/C3 two-channel replay (`phase5b_run.py 2ch`, `phase5b_audit.py rescore|report 2ch`)
+The §9 methodology applied **unchanged** to the Cz/C3 montage (cached features f8–f23): sub-02…25 (24 participants),
+calibration = runs 1+2 (b40, class-balanced L2 logistic regression, fixed C = 0.1), thresholds chosen on the
+out-of-fold run1↔run2 streams over the same grid (0.30–0.98) to maximize event sensitivity subject to FA/min ≤
+{0.5, 1, 2}, then frozen on held-out run 3; EMA α = 0.3, 1.5 s refractory; P0/P2 scoring policies of §9B. Only the
+feature subset differs; nothing was tuned on run 3. This is a **post-hoc, exploratory extension**.
+
+**Reference reproduced first.** The 4-channel pipeline was re-run end-to-end in the same job (OOF thresholds →
+run-3 evaluation → P0/P2 rescore). All 72 rows (24 participants × 3 targets) reproduce the stored results:
+thresholds, hits, total FA, achieved FA/min, precision, all 37 hit-level warnings and every P0/P2 count and exposure
+are identical (0 difference over 25 columns); 22/480, 8/480 ≥100 ms, 1.675 FA/min and 14/24 zero-hit are reproduced,
+as are the OOF-infeasible (θ = 0.98 fallback) counts of §9B(3) (5/24 at 0.5, 1/24 at 1.0, 0 at 2.0). One cosmetic
+exception: in the stored legacy `phase5b_results.csv`, 2 of the 72 rows (sub-06 and sub-20 at 2.0) place one false
+alarm in "other" where the current listening mask places it in "listening" — consistent with the pre-fix listening
+endpoint noted in §10.3(6); totals are unaffected and no headline uses those two columns. The 8 existing result
+files are byte-identical after this extension; new outputs are the separate `phase5b_2ch_results.csv`,
+`phase5b_2ch_rescore.csv` and `phase5b_2ch_warns.csv`.
+
+| model | target | hits/480 (recall) | ≥100 ms warning /480 | achieved FA/min P0 / P2 | all-emitted precision | eligible-neg precision P0 → P2 | pooled median warning, ms (IQR) | zero-hit (of 24) |
+|---|---|---|---|---|---|---|---|---|
+| 4ch | 0.5 | 5 (0.010) | 0 | 0.35 / 0.27 | 0.043 | 0.128 → 0.122 | 52 (30) | 23 |
+| 4ch | 1.0 | 10 (0.021) | 3 | 0.64 / 0.57 | 0.045 | 0.139 → 0.118 | 62 (75) | 21 |
+| 4ch | 2.0 | 22 (0.046) | 8 | 1.675 / 1.55 | 0.041 | 0.120 → 0.097 | 71 (88) | 14 |
+| 2ch Cz/C3 | 0.5 | 3 (0.006) | 2 | 0.32 / 0.30 | 0.025 | 0.088 → 0.070 | 145 (177) | 21 |
+| 2ch Cz/C3 | 1.0 | 5 (0.010) | 2 | 0.78 / 0.72 | 0.019 | 0.062 → 0.050 | 71 (135) | 21 |
+| 2ch Cz/C3 | 2.0 | 10 (0.021) | 3 | 1.50 / 1.43 | 0.019 | 0.065 → 0.050 | 61 (86) | 19 |
+
+2ch recall 95 % intervals (participant bootstrap): 0.5 [0.000,0.013], 1.0 [0.000,0.023], 2.0 [0.004,0.042]; 2ch FA/elig-min
+at 2.0: P0 1.50 [1.05,2.00], P2 1.43 [0.98,1.89] (4ch intervals in §9B(2)).
+
+**Paired 2ch − 4ch** (`phase5b_audit.py report 2ch`): 50,000 participant-cluster resamples (seed 0), the same resamples
+for both montages, targets and metrics; pooled ratio-of-sums statistics; 95 % percentile intervals.
+
+| 2ch − 4ch | target 0.5 | target 1.0 | target 2.0 |
+|---|---|---|---|
+| event recall | −0.004 [−0.025,+0.008] | −0.010 [−0.035,+0.008] | **−0.025 [−0.050,−0.004]** |
+| all-emitted precision | −0.018 [−0.079,+0.041] | −0.026 [−0.072,+0.018] | **−0.022 [−0.045,−0.004]** |
+| ≥100 ms warning recall | +0.004 [+0.000,+0.010] | −0.002 [−0.008,+0.004] | **−0.010 [−0.021,−0.002]** |
+| median simulated warning, ms | +92.6 [−18.0,+335.6]† | +8.6 [−18.0,+257.6]† | −10.1 [−50.2,+31.0] |
+| achieved FA/min, P0 | −0.03 [−0.24,+0.20] | +0.13 [−0.24,+0.55] | −0.18 [−0.59,+0.25] |
+| achieved FA/min, P2 | +0.03 [−0.16,+0.25] | +0.15 [−0.19,+0.53] | −0.12 [−0.53,+0.29] |
+| zero-hit participants | −2 [−5,0] | 0 [−3,+3] | **+5 [+1,+9]** |
+
+† only 63.8 % (0.5) and 93.1 % (1.0) of resamples define a median for both montages; at 0.5 all five 4ch hits come from
+sub-04, so that median's own interval is degenerate ([52,52]), not precise.
+
+**Interpretation (exploratory, qualified).**
+- **Direction vs. evidence.** The 2ch montage has nominally lower recall at all three targets, but only the 2.0 target's
+  intervals exclude 0 (recall, all-emitted precision, ≥100 ms recall and zero-hit count — four metrics that all derive from
+  the same hit counts and are not independent); at 0.5 and 1.0 every interval includes 0 (at 0.5 the ≥100 ms and zero-hit
+  intervals have an end-point exactly at 0). The table is 21 paired intervals with **no multiplicity adjustment**.
+- **Operating points are not matched.** Both montages undershoot all three targets in aggregate (2ch 0.32 / 0.78 / 1.50,
+  4ch 0.35 / 0.64 / 1.675 FA/min, P0) and all six paired FA/min intervals include 0, so the FA rates are not
+  distinguishable in this sample, yet the OOF-selected thresholds do not yield equal realized operating points. The recall
+  gap therefore cannot be attributed to channel information alone; a matched-FA comparison was **not run**.
+- **Concentration.** At 2.0 the 4ch hits come from 10 participants (sub-04 8/22) and the 2ch hits from 5 (sub-04 3/10,
+  sub-05 3/10); 5 (4ch) vs 2 (2ch) participants produce any ≥100 ms warning. Median-warning contrasts rest on 3–22 hits.
+- **Calibration stage.** OOF-infeasible participants: 2ch 2/24, 1/24, 0/24 vs 4ch 5/24, 1/24, 0/24 (targets 0.5/1/2); mean
+  OOF sensitivity 0.5 / 1.6 / 2.5 % (2ch) vs 1.25 / 2.3 / 4.2 % (4ch) at mean OOF FA 0.46 / 0.87 / 1.70 vs 0.52 / 0.86 /
+  1.77 per min — same participants, so not independent confirmation.
+- **Joint success** (budget / +detect / +warn100 of 24; descriptive): 2ch P0 18/3/2, 19/3/2, 17/1/0 and P2 21/3/2,
+  18/2/2, 19/3/1 at targets 0.5/1/2 (4ch in §9 Part 4b).
+- **Reading.** Under this protocol Cz/C3 does not give a better continuous detector than the four-channel montage, and at
+  its own 2 FA/min target (10/480 detected, 3/480 with ≥100 ms warning, 1.50 FA/min, 19/24 zero-hit) it is likewise not a
+  usable early-warning detector. The direction matches the within-participant AUROC ordering (4ch−2ch +0.081
+  [0.056,0.107], §5), a different protocol; no claim is made about *why* (spatial coverage, FCz/C4 contribution). The
+  architecture recommendation is unchanged.
 
 ## 10. Phase 6A — cue-matched speech-timing validation (`phase6a.py`; sub-02–25, sub-01 excluded)
 **Question:** does the frozen Phase-4B personalized LR distinguish imminent from later speech when
@@ -674,7 +742,7 @@ improvement in matched discrimination (pooled ΔB−A −0.027 [−0.107,+0.043]
 
 ### Final evidence table (authoritative, submission-ready) — measurement · evaluation protocol · sample size · uncertainty · interpretation · limitation
 All numbers verified directly from the regenerated source outputs (`analysis_results.txt`, `calib_results.csv`,
-`phase5b_audit_rescore.csv`, `phase6a_expA_pairs.csv`, `phase6b_pairs.csv`); CIs are seeded bootstraps.
+`phase5b_audit_rescore.csv`, `phase5b_2ch_rescore.csv`, `phase6a_expA_pairs.csv`, `phase6b_pairs.csv`); CIs are seeded bootstraps.
 
 | measurement | evaluation protocol | sample size | uncertainty (95% CI) | interpretation | key limitation |
 |---|---|---|---|---|---|
@@ -683,8 +751,9 @@ All numbers verified directly from the regenerated source outputs (`analysis_res
 | **Personalization, 4ch vs EOG** — zero-cal A: 4ch **0.519**, EOG **0.610**; personalized D at 20 / 40 trials: 4ch **0.692 / 0.758**, EOG **0.713 / 0.752**; gains D−A: 4ch **+0.173 / +0.240**, EOG **+0.103 / +0.142**; paired personalized 4ch−EOG at 40 trials **+0.006**; difference-in-improvements (4ch gain − EOG gain) **+0.070 (b20) / +0.097 (b40)** | personalized-from-scratch D (class-balanced L2 LR, C=0.1) vs zero-cal population A; chronological budgets of runs 1+2, **train runs 1+2 / test run 3, fixed C** (a different protocol from row 1) | n=24 participants (sub-02..25) | D−A 4ch b20 [+0.105,+0.242], b40 [+0.182,+0.299]; EOG b20 [+0.042,+0.179], b40 [+0.084,+0.218]; **4ch−EOG at b40 [−0.043,+0.063]**; diff-in-improvements b20 [−0.011,+0.147], **b40 [+0.011,+0.178]** | ~20–40 own trials raise run-3 AUROC well above zero-calibration for both montages; the 4ch gain exceeds EOG's by 40 trials, but the personalized endpoints themselves are not distinguishable at 40 (a statement about that CI, not an equivalence or identical ceiling). Population+adapt (C) trailed D by 0.017 (b20) / 0.028 (b40) — small and confounded by the λ clamp / regularization scaling, so not attributable to pretraining | cue-confounded task; one held-out run; needs the user's own data |
 | **Cue-matched discrimination** (all horizons/montages; 4ch h=250 ms shown first) — Model A 4ch pooled concordance **0.564** (62/110), macro 0.639, macro ≥2 pairs 0.567, ≥3 pairs 0.552; 100 ms pooled 4ch / 2ch **0.667 / 0.667**; Model B vs A **paired-pooled ΔB−A −0.027** (macro −0.108); alarm-level B3 pooled **0.500** (macro 0.503) | frozen onset-aligned transfer (6A) / shifted-positive horizon training (6B); matched fast/slow pairs at identical cue-elapsed time, run 3; 50k participant-cluster bootstrap (participants resampled with all pairs retained; montages on identical resamples) | 250 ms: 110 pairs / 24 participants (4 single-pair); 200 ms: 72 / 19; **100 ms: 27 / 13** (median 2 pairs, 4 single-pair); ≤6 informative pairs in B2, 2 in B3 | 250 ms 4ch pooled **[0.472,0.656]**, macro [0.543,0.737], ≥2-pair macro [0.481,0.654], ≥3-pair [0.459,0.644]; **100 ms pooled 4ch [0.517,0.833], 2ch [0.524,0.826]** (macro [0.462,0.846]; Bonferroni(18) 4ch [0.429,0.917]); ΔB−A pooled **[−0.107,+0.043]**; B3 pooled [0.487,0.514], macro [0.487,0.521]; all 18 paired montage differences include 0 | **no established** speech-proximity signal at any horizon or montage: 3 of the 18 concordance intervals exclude 0.5 at 95% (250 ms 4ch macro — driven by 4 single-pair participants; 100 ms 4ch and 2ch pooled), **none after Bonferroni(18)**; **no detectable** Model B − Model A difference (every ΔB−A interval includes 0) | exploratory and underpowered (small K; macro and pooled disagree at 100 ms; participant set changes with horizon); cue inside 99 % of eval windows and in 64 % (vs 15 % for Model A) of Model B training positives, so a cue-evoked-response contribution cannot be excluded or confirmed |
 | **Continuous replay, 4ch at the 2 FA/min target (primary)** — **22/480** onsets detected (4.6 %), **8/480** (1.7 %) with ≥100 ms simulated warning, achieved **1.675 FA/min** (P0; 1.55 under P2), **14/24** participants zero-hit, pooled warning median 71 ms. EOG-only at its own 2 FA/min target (separate): 36/480 (7.5 %), achieved 2.17 FA/min (P0) | frozen OOF thresholds (run1↔run2) applied to held-out run 3; EMA + 1.5 s refractory; P0 (96.734 min) and P2 (132.609 min) exposure reported separately | 480 onsets, 24 participants (5 with any ≥100 ms warning; sub-04 alone 8/22 hits) | 4ch@2.0 recall [0.017,0.083]; FA/elig-min P0 [1.20,2.18], P2 [1.14,1.96]; EOG recall [0.040,0.115], FA/elig-min P0 [1.71,2.61] | **not a usable** early-warning detector at these operating points | 4ch aggregate FA undershoots all three targets (0.35 / 0.64 / 1.675 vs 0.5 / 1 / 2) and EOG overshoots them (0.78 / 1.11 / 2.17), so not matched operating points; eligible-negative precision 8.5–15.1 % (P0) / 6.2–12.2 % (P2); signal origin (neural vs EMG/cue) unresolved; production pauses not confirmed silence |
+| **Continuous replay, Cz/C3 2ch vs 4ch at the 2 FA/min target (exploratory extension)** — 2ch **10/480** (2.1 %) onsets detected, **3/480** with ≥100 ms simulated warning, achieved **1.50 FA/min** (P0; 1.43 P2), **19/24** zero-hit, pooled warning median 61 ms, all-emitted precision 1.9 %; paired 2ch−4ch at 2.0: recall **−0.025 [−0.050,−0.004]**, ≥100 ms recall −0.010 [−0.021,−0.002], all-emitted precision −0.022 [−0.045,−0.004], achieved FA/min (P0) −0.18 [−0.59,+0.25], zero-hit +5 [+1,+9]; at the 0.5 and 1.0 targets every paired interval includes 0 | identical to the 4ch replay (§9): frozen OOF thresholds (run1↔run2) → held-out run 3, EMA + 1.5 s refractory, b40, fixed C=0.1, P0/P2; 4ch reference re-run end-to-end first (72/72 rows identical); paired participant-cluster bootstrap, B=50,000, identical resamples for both montages | 480 onsets, 24 participants (2ch hits from 5 participants, sub-04 and sub-05 3 each; 2 participants with any ≥100 ms warning) | 2ch@2.0 recall [0.004,0.042]; FA/elig-min P0 [1.05,2.00], P2 [0.98,1.89]; paired intervals as stated | Cz/C3 does **not** outperform the 4-channel replay and is also **not a usable** early-warning detector; recall is nominally lower at all three targets but only the 2.0 target's intervals exclude 0 | exploratory: 21 unadjusted paired intervals, hit-count metrics not independent, hits concentrated in a few participants; operating points not matched (both montages undershoot every target), so the recall gap is not attributable to channel information alone and no matched-FA comparison was run; same cue-timing confound and unverifiable onsets |
 
-**Discrepancies before→after this audit:** 6A macro "0.639 excludes 0.5" → driven by four single-pair participants (pooled 0.564 unchanged, cluster interval [0.472,0.656]); 6B "−0.108 horizon hurts" → pooled −0.027 [−0.107,+0.043], no detectable difference; "sub-16 EMG/clipping" → sub-13≫sub-16 jumps, no clipping established; latency "86 ms" → 71 ms; fallback "0.34" → 0.258; within/LOSO 0.713/0.503 → 0.722/0.520 (n=25 / n=24); Strategy-C "D≫C" → small, confounded D-favouring gap (−0.017 b20 / −0.028 b40); continuous-replay "1–7.5 % at ≤2 FA/min" (which mixed 4ch and EOG at unmatched operating points) → separate 4ch and EOG rows (§9 Part 3). **No primary conclusion changed** — all five rows above are unchanged in direction. **Remaining limitations** are scientific (underpowered matched tests, unverifiable onsets, cue confound), not data-integrity.
+**Discrepancies before→after this audit:** 6A macro "0.639 excludes 0.5" → driven by four single-pair participants (pooled 0.564 unchanged, cluster interval [0.472,0.656]); 6B "−0.108 horizon hurts" → pooled −0.027 [−0.107,+0.043], no detectable difference; "sub-16 EMG/clipping" → sub-13≫sub-16 jumps, no clipping established; latency "86 ms" → 71 ms; fallback "0.34" → 0.258; within/LOSO 0.713/0.503 → 0.722/0.520 (n=25 / n=24); Strategy-C "D≫C" → small, confounded D-favouring gap (−0.017 b20 / −0.028 b40); continuous-replay "1–7.5 % at ≤2 FA/min" (which mixed 4ch and EOG at unmatched operating points) → separate 4ch and EOG rows (§9 Part 3). **No primary conclusion changed** — all earlier rows are unchanged in direction (the Cz/C3 replay row is a new exploratory negative result). **Remaining limitations** are scientific (underpowered matched tests, unverifiable onsets, cue confound), not data-integrity.
 
 ## Interpretation discipline (held throughout)
 Cue-occurrence AUROC 1.0 shows the task is temporally confounded; it does NOT prove the
@@ -703,7 +772,7 @@ at 40; protocol differs from the LORO figure); population+adapt (C) trailed from
 confounded 0.011–0.028 AUROC at budgets ≥10, which these data cannot attribute to pretraining (the earlier
 "scratch strictly best / pretraining hurts" was a stale-cache artifact). As a **continuous early-warning detector
 the system is not usable**: 4ch at the 2 FA/min target detects 22/480 onsets (8/480 with ≥100 ms simulated
-warning) at an achieved 1.675 FA/min, with 14/24 participants zero-hit. Under cue-matched conditions (Phase 6A)
+warning) at an achieved 1.675 FA/min, with 14/24 participants zero-hit; the Cz/C3 two-channel montage under the identical frozen-threshold protocol is nominally lower still (10/480 detected, 3/480 with ≥100 ms warning, 1.50 FA/min, 19/24 zero-hit; paired recall −0.025 [−0.050,−0.004] vs 4ch at the 2 FA/min target, exploratory and not matched on operating point) and is not usable either. Under cue-matched conditions (Phase 6A)
 there is **no established** speech-proximity signal (pooled concordance 0.564, cluster interval [0.472,0.656]
 includes 0.5; the apparent macro 0.639 is driven by four single-pair participants); **horizon-specific training
 (Phase 6B) shows no detectable improvement** (pooled ΔB−A −0.027 [−0.107,+0.043]). A one-time **feature-cache

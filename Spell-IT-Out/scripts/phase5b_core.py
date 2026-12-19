@@ -5,8 +5,9 @@ from sklearn.linear_model import LogisticRegression
 import mne
 import phase5_replay as P
 
-MODELS = {"4ch_b40": list(range(32)), "EOG_b40": list(range(32, 40))}
-COLS = {"4ch_b40": P.F4, "EOG_b40": P.FEOG}
+MODELS = {"4ch_b40": list(range(32)), "EOG_b40": list(range(32, 40)), "2ch_b40": list(range(8, 24))}
+COLS = {"4ch_b40": P.F4, "EOG_b40": P.FEOG, "2ch_b40": P.F2}
+FROZEN = ("4ch_b40", "EOG_b40")
 TARGETS = [0.5, 1.0, 2.0]
 GRID = np.round(np.arange(0.30, 0.981, 0.01), 2)
 
@@ -32,14 +33,14 @@ def eval_thr(prob, tv, tl, thr):
     return al, det, warns, fa, neg, dup
 
 
-def worker(sub):
+def worker(sub, models=FROZEN):
     # cached training windows
     cal = P.base[sub]; r1 = cal[cal.run == 1]; r2 = cal[cal.run == 2]; c12 = cal[cal.run.isin([1, 2])]
     F1, tv1, dur1 = stream(sub, 1); F2, tv2, dur2 = stream(sub, 2); F3, tv3, dur3 = stream(sub, 3)
     tl1 = P.timeline(P.events(sub, 1)); tl2 = P.timeline(P.events(sub, 2)); tl3 = P.timeline(P.events(sub, 3))
     out = []
-    for m, idx in MODELS.items():
-        cols = COLS[m]
+    for m in models:
+        idx = MODELS[m]; cols = COLS[m]
         scA, lrA = fit(r1, cols); prob2 = lrA.predict_proba(scA.transform(F2[:, idx]))[:, 1]   # OOF run2
         scB, lrB = fit(r2, cols); prob1 = lrB.predict_proba(scB.transform(F1[:, idx]))[:, 1]   # OOF run1
         scD, lrD = fit(c12, cols); prob3 = lrD.predict_proba(scD.transform(F3[:, idx]))[:, 1]  # deployed
@@ -53,11 +54,13 @@ def worker(sub):
         for tgt in TARGETS:
             ok = [(th, s) for th, (s, fa) in rowsel.items() if fa <= tgt]
             thstar = max(ok, key=lambda z: z[1])[0] if ok else max(GRID)  # if none meet, lowest-FA (highest θ)
+            oof_sens, oof_fa = rowsel[thstar]
             # frozen eval on run3
             al, det, warns, fa, neg, dup = eval_thr(prob3, tv3, tl3, thstar)
             n_tgt = len(tl3[0]); hits = det
             fa_tot = sum(fa.values()); unmatched = len(al)-hits
-            out.append(dict(sub=sub, model=m, target=tgt, thr=round(float(thstar), 2), n_onsets=n_tgt,
+            out.append(dict(sub=sub, model=m, target=tgt, thr=round(float(thstar), 2), fallback=not ok,
+                            oof_sens=oof_sens, oof_fa=oof_fa, n_onsets=n_tgt,
                             hits=hits, misses=n_tgt-hits, fa_total=fa_tot, achieved_fa_min=fa_tot/neg,
                             precision=hits/(hits+fa_tot) if hits+fa_tot else np.nan,
                             unmatched=unmatched, unmatched_per_min=unmatched/dur3*60,

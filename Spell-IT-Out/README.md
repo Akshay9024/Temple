@@ -37,7 +37,7 @@ Spell-IT-Out/
     phase4b_partA.py / phase4b_calib.py / phase4b_extra.py
     phase4c_audit.py / phase4c_sub1625.py / phase4c_nested.py (6A.1 nested-λ Strategy C)
     phase5_replay.py / phase5_report.py / phase5b_core.py / phase5b_part1.py / phase5b_report.py
-    phase5b_run.py / phase5b_audit.py (5B scoring audit: part1/rescore/report/oof modes)
+    phase5b_run.py [2ch] / phase5b_audit.py (5B scoring audit: part1/rescore/report/oof modes; `2ch` = Cz/C3 replay extension)
     phase6a.py (cue-matched Exp A/B/B2/B3) / phase6a1_dq.py (data-quality audit)
     phase6a2_integrity.py (cache-integrity: cache/cache_all/fix/dq2) / phase6b.py (horizon-specific A vs B)
   results/          figures + small CSVs/logs produced by the scripts
@@ -45,7 +45,7 @@ Spell-IT-Out/
     verify_run3_predictions.csv                      (Phase-1 verify)
     calib_curves.png, calib_individual.png, calib_results.csv  (Phase 4B)
     analysis_results.txt, verify_log.csv, partA_feature_diag.csv (Phase 4 / audit)
-    phase5b_* (5B audit: results, part1, oof_curves, audit_rescore/warns)
+    phase5b_* (5B audit: results, part1, oof_curves, audit_rescore/warns; phase5b_2ch_* = Cz/C3 replay extension)
     phase6a_expA_pairs / phase6a_expB_null / phase6a_expB2_eqop / phase4c_nested / phase6a1_dq_channels (Phase 6A/6A.1)
     phase6a2_saturation / phase6b_pairs / phase6b_provenance (Phase 6A.2 / 6B)
 ```
