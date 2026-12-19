@@ -194,6 +194,27 @@ def report():
     print("  NOTE: CIs spanning 0.5 indicate the pair count is too small to resolve a small effect — NOT proof")
     print("  of zero information; montage-difference CIs spanning 0 indicate not-distinguishable, NOT equivalence.")
 
+    # ---- §10.3(2) robustness: 50k participant-cluster bootstrap + >=2/>=3-pair sensitivity + single-pair contribution ----
+    rb = np.random.default_rng(0)
+    d = A[A.horizon == 0.25]
+    def _clci(per, nb=50000):
+        idx = per.index.values
+        bs = [per.loc[rb.choice(idx, len(idx), True)].mean() for _ in range(nb)]
+        return np.percentile(bs, 2.5), np.percentile(bs, 97.5)
+    print("\n#### Exp A h=250 robustness — pooled vs macro; 50k participant-cluster bootstrap; pair-count sensitivity ####")
+    for m in ["4ch", "2ch", "EOG"]:
+        c = (d[f"p_fast_{m}"] > d[f"p_slow_{m}"]).astype(float); c[d[f"p_fast_{m}"] == d[f"p_slow_{m}"]] = 0.5
+        per = d.assign(c=c).groupby("sub").c.mean(); npair = d.groupby("sub").size()
+        lo, hi = _clci(per)
+        print(f"  {m}: pooled={c.mean():.3f} ({int((c == 1).sum())}/{len(c)}) macro(all {per.size})={per.mean():.3f} [cluster50k {lo:.3f},{hi:.3f}]")
+        for k in (2, 3):
+            keep = npair[npair >= k].index; sub = per.loc[keep]; lo, hi = _clci(sub)
+            print(f"      >={k} pairs: subs={len(keep)} macro={sub.mean():.3f} [{lo:.3f},{hi:.3f}]")
+        if m == "4ch":
+            sp = npair[npair == 1].index
+            print(f"      single-pair subs={list(sp)} concordance={dict(per.loc[sp].round(2))} "
+                  f"(each 1.0 -> they alone lift macro {per.mean():.3f} above pooled {c.mean():.3f}; pooled is the robust metric)")
+
     if (RES / "phase6a_expB_null.csv").exists():
         B = pd.read_csv(RES / "phase6a_expB_null.csv").iloc[0]
         print("\n#### Experiment B — cue-preserving RT-shuffle, DESCRIPTIVE (4ch@2.0, 10,000 iters) ####")

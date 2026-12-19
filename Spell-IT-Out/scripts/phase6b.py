@@ -129,6 +129,22 @@ def report():
             eB = _conc(d, "EOG", "B").groupby(level=0).mean(); d4 = pB - eB
             bs = [d4.iloc[rng.choice(len(d4), len(d4), True)].mean() for _ in range(2000)]
             print(f"    Model B 4ch-EOG macro diff: {d4.mean():+.3f} [{np.percentile(bs,2.5):+.3f},{np.percentile(bs,97.5):+.3f}]")
+    # ---- §10.3(2) robustness: pooled ΔB-A, 50k participant-cluster bootstrap, >=2/>=3-pair, single-pair contribution ----
+    rb = np.random.default_rng(0)
+    def _clci(v, nb=50000):
+        idx = v.index.values
+        bs = [v.loc[rb.choice(idx, len(idx), True)].mean() for _ in range(nb)]
+        return np.percentile(bs, 2.5), np.percentile(bs, 97.5)
+    print("\n#### 6B ΔB-A robustness (4ch primary) — pooled; 50k participant-cluster bootstrap; pair-count sensitivity ####")
+    cA = _conc(D, "4ch", "A"); cB = _conc(D, "4ch", "B")
+    pA = cA.groupby(level=0).mean(); pB = cB.groupby(level=0).mean(); diff = pB - pA; npair = cA.groupby(level=0).size()
+    print(f"  pooled ΔB-A = {cB.mean() - cA.mean():+.3f} (B {int((cB == 1).sum())}/{len(cB)} vs A {int((cA == 1).sum())}/{len(cA)}); macro(all {len(diff)})={diff.mean():+.3f}")
+    for k in (2, 3):
+        keep = npair[npair >= k].index; sub = diff.loc[keep]; lo, hi = _clci(sub)
+        print(f"      >={k} pairs: subs={len(keep)} macro={sub.mean():+.3f} [{lo:+.3f},{hi:+.3f}]")
+    sp = npair[npair == 1].index
+    print(f"      single-pair subs={list(sp)} ΔB-A each={dict(diff.loc[sp].round(3))}; they contribute "
+          f"{diff.loc[sp].sum() / len(diff):+.3f} of the macro {diff.mean():+.3f}")
     print("  NOTE: this is cue-matched DISCRIMINATION transfer, not continuous detection or neural specificity;")
     print("  improved matched discrimination here does NOT prove deployable early warning. Descriptive, underpowered (≤110 pairs).")
 

@@ -9,7 +9,7 @@ if __name__ == "__main__":
     logs = pd.read_csv(P.LOG).to_dict("records") if P.LOG.exists() else []
     with ProcessPoolExecutor(max_workers=6) as ex:
         for vlog in ex.map(P.extract_and_save, subs):
-            logs = [l for l in logs if l.get("sub") != vlog.get("sub")] + [vlog]
+            logs = P.merge_log(logs, vlog)
             pd.DataFrame(logs).to_csv(P.LOG, index=False)
             print(f"extracted {vlog.get('sub')}: {vlog.get('status')}", flush=True)
     print("LIST EXTRACTION DONE", flush=True)

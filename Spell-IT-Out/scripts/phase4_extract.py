@@ -18,19 +18,26 @@ LOG = BASE / "phase4" / "verify_log.csv"
 _URLJSON = os.environ.get("DS008968_URLS", "/private/tmp/claude-501/s/346710092405/scratchpad/ds008968_all_urls.json")
 URLS = json.load(open(_URLJSON)) if os.path.exists(_URLJSON) else {}
 CH = ["FCz", "Cz", "C3", "C4", "EOG"]; WIN, CTX, DEC = 0.5, 3.0, 0.25
+FCOLS = [f"f{i}" for i in range(len(CH) * 8)]               # f0..f39, the exact expected feature columns
+P2META = ["sub", "run", "trial", "sentence", "wtype", "label", "cue_occurred"]
+P5META = ["sub", "run", "trial", "sentence", "rt", "label", "prep_orig", "prep_corr", "lastlw_dur"]
 
 
-def raw_mtime(sub):
-    """Max mtime of the participant's run .eeg files (for stale-cache provenance)."""
-    d = BASE / "sub-01" if sub == "sub-01" else BASE / "raw" / sub
-    ms = [os.path.getmtime(p) for p in d.glob(f"{sub}_ses-01_task-overt_run-0*_eeg.eeg")]
+def inputs_mtime(sub):
+    """Max mtime over ALL extraction inputs (raw .eeg + .vhdr/.vmrk headers + events.tsv + channels.tsv +
+    eeg.json), so a changed events file or header also invalidates the cache — not only the raw signal."""
+    d = raw_dir(sub)
+    ms = [os.path.getmtime(p) for p in d.glob(f"{sub}_ses-01_task-overt*")
+          if p.suffix in (".eeg", ".vhdr", ".vmrk", ".tsv", ".json")]
     return max(ms) if ms else 0.0
 
 
 def cache_fresh(sub, *cache_files):
-    """True iff every cache exists AND is newer than the raw (guards against stale-cache reuse)."""
-    rm = raw_mtime(sub)
-    return all(f.exists() and f.stat().st_size > 0 and os.path.getmtime(f) >= rm for f in cache_files)
+    """True iff every cache exists AND is newer than every extraction input (raw + headers + events).
+    Extraction-CONFIG changes are caught separately by verify() via a regenerate-and-compare max|Δ| check
+    (mtime cannot see a code/config change; content comparison can)."""
+    im = inputs_mtime(sub)
+    return all(f.exists() and f.stat().st_size > 0 and os.path.getmtime(f) >= im for f in cache_files)
 
 
 def atomic_to_csv(df, path):
@@ -151,30 +158,91 @@ def extract_and_save(sub):
         return dict(sub=sub, status="ERROR", err=traceback.format_exc()[-300:])
 
 
+def merge_log(logs, rec):
+    """Upsert a verification record, but NEVER let a metadata-less skip/ERROR overwrite a complete record.
+    (A bare {sub,status:'skip'} clobbering valid rows is what produced the blank verify_log lines.)
+    A record counts as complete once it carries n_trials."""
+    prev = next((l for l in logs if l.get("sub") == rec.get("sub")), None)
+    if prev is not None and rec.get("n_trials") is None and prev.get("n_trials") is not None:
+        return logs
+    return [l for l in logs if l.get("sub") != rec.get("sub")] + [rec]
+
+
+def verify_participant(sub):
+    """Full verification record WITHOUT trusting the cache: regenerate p2/p5 from the current raw with the
+    frozen extractor (header + trial counts come from here), then validate the STORED cache against it —
+    unique keys, exact f0..f39 columns, finite features, valid labels/metadata, and a content max|Δ| check
+    (which is also how an extraction-config change is detected). Reads caches; does not modify them."""
+    p2r, p5r, vlog = extract_participant(sub)
+    if p2r is None:                                      # missing channels: extractor set status=SKIP
+        return vlog
+    for tag, regen, keys, meta in [("p2", p2r, ["sub", "run", "trial", "wtype"], P2META),
+                                   ("p5", p5r, ["sub", "run", "trial"], P5META)]:
+        f = FEAT / f"{sub}_{tag}.csv"
+        if not f.exists():
+            vlog[f"{tag}_rows"] = 0; vlog[f"{tag}_ok"] = False; continue
+        c = pd.read_csv(f)
+        keys_uniq = not c.duplicated(keys).any()
+        cols_ok = all(col in c.columns for col in FCOLS)
+        meta_ok = all(col in c.columns for col in meta)
+        finite = bool(np.isfinite(c[FCOLS].to_numpy()).all()) if cols_ok else False
+        labels_ok = set(pd.unique(c["label"])) <= {0, 1}
+        if tag == "p2":
+            labels_ok = bool(labels_ok and set(pd.unique(c["cue_occurred"])) <= {0, 1}
+                             and (c.loc[c.wtype.isin(["pos", "pos50", "pos100"]), "label"] == 1).all()
+                             and (c.loc[c.wtype.isin(["easy", "anticip"]), "label"] == 0).all())
+        m = c.merge(regen, on=keys, suffixes=("_c", "_r"))
+        aligned = len(m) == len(c) == len(regen)
+        md = float(np.abs(m[[f"{x}_c" for x in FCOLS]].to_numpy()
+                          - m[[f"{x}_r" for x in FCOLS]].to_numpy()).max()) if aligned and cols_ok else -1.0
+        vlog.update({f"{tag}_rows": len(c), f"{tag}_keys_uniq": keys_uniq, f"{tag}_cols_ok": cols_ok,
+                     f"{tag}_finite": finite, f"{tag}_labels_ok": labels_ok, f"{tag}_meta_ok": meta_ok,
+                     f"{tag}_maxabs": md,
+                     f"{tag}_ok": bool(keys_uniq and cols_ok and meta_ok and finite and labels_ok and aligned and 0 <= md < 1e-6)})
+    return vlog
+
+
+def verify(subs=None):
+    """Regenerate the COMPLETE verification log for every participant (re-extract + validate cache)."""
+    subs = subs or [f"sub-{i:02d}" for i in range(1, 26)]
+    logs = []
+    for sub in subs:
+        print(f"[verify] {sub} ...", flush=True)
+        try:
+            logs = merge_log(logs, verify_participant(sub))
+        except Exception:
+            print(f"[FAIL] {sub}\n{traceback.format_exc()}", flush=True)
+            logs = merge_log(logs, dict(sub=sub, status="ERROR"))
+        pd.DataFrame(logs).to_csv(LOG, index=False)
+    print(f"[verify] wrote {LOG} ({len(logs)} rows)", flush=True)
+
+
 def main(subs):
     logs = []
     if LOG.exists():
         logs = pd.read_csv(LOG).to_dict("records")
-    done = {l["sub"] for l in logs}
     for sub in subs:
         p2f = FEAT / f"{sub}_p2.csv"; p5f = FEAT / f"{sub}_p5.csv"
         if cache_fresh(sub, p2f, p5f):
-            print(f"[skip] {sub} caches fresh (newer than raw)", flush=True); continue
+            if any(l.get("sub") == sub and l.get("n_trials") is not None for l in logs):
+                print(f"[skip] {sub} caches fresh; keeping existing verified record", flush=True); continue
+            logs = merge_log(logs, verify_participant(sub))      # fresh but unlogged -> verify once
+            pd.DataFrame(logs).to_csv(LOG, index=False); continue
         try:
             print(f"[extract] {sub} ...", flush=True)
             p2, p5, vlog = extract_participant(sub)
             if p2 is not None:
                 atomic_to_csv(p2, p2f); atomic_to_csv(p5, p5f)
-            logs = [l for l in logs if l.get("sub") != sub] + [vlog]
+            logs = merge_log(logs, vlog)
             pd.DataFrame(logs).to_csv(LOG, index=False)
             print(f"[done] {sub}: {vlog}", flush=True)
         except Exception:
             print(f"[FAIL] {sub}\n{traceback.format_exc()}", flush=True)
-            logs = [l for l in logs if l.get("sub") != sub] + [dict(sub=sub, status="ERROR")]
+            logs = merge_log(logs, dict(sub=sub, status="ERROR"))
             pd.DataFrame(logs).to_csv(LOG, index=False)
     print("ALL PARTICIPANTS PROCESSED", flush=True)
 
 
 if __name__ == "__main__":
     subs = [f"sub-{i:02d}" for i in range(1, 26)]
-    main(subs)
+    verify(subs) if len(sys.argv) > 1 and sys.argv[1] == "verify" else main(subs)

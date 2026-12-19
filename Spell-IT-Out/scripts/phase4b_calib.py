@@ -1,9 +1,11 @@
 """Phase 4B — calibration efficiency. Strategies A(zero-cal) B(unlabelled-norm) C(pop+adapt) D(scratch),
 budgets {0,5,10,20,40} chronological nested, montages 4ch/2ch/EOG. Cached features.
-NOTE (Phase 6A.1 audit): the global `pick_lambda` below selects ONE adaptation lambda per montage using
-run-3 AUROC of pool[:8] (sub-02..09), who are then evaluated -> a mild target-run-3 leak for Strategy C
-only. Corrected (nested source-only lambda) in `phase4c_nested.py`; conclusion D>C is unchanged (stronger).
-A/B/D and all other phases use source/train-only selection.
+Adaptation lambda is FIXED at 0.1 (LAM below): the earlier leaky global `pick_lambda` (which scored one lambda
+on run-3 of sub-02..09 who were then evaluated -> a mild target-run-3 leak for Strategy C) is REMOVED. The
+nested source-only selection (`phase4c_nested.py`) also returns lambda*=0.1 for all 24 (grid floor,
+boundary-clamped), so the corrected Strategy C neither leaks nor beats D: C ≈ D (not the earlier "D>C").
+Strategy-C adaptation loss is class-weighted (population LR is class-balanced). All strategies select on
+source/train only.
 """
 from pathlib import Path
 import numpy as np
@@ -145,6 +147,24 @@ for m in MONT:
         d = R[(R.montage == m) & (R.strat == st) & (R.budget == 40)]
         if len(d):
             mn, md, lo, hi, n = agg(d); print(f"  {m} {st}(b40): mean={mn:.3f} boot95=[{lo:.2f},{hi:.2f}] n={n}")
+
+print("\n######## Strategy A vs D calibration gains — EEG(4ch) & EOG at budgets 20/40 (run-3 eval) ########")
+def _adboot(dif):  # fresh seeded RNG per contrast -> reproducible from calib_results.csv alone
+    rng = np.random.default_rng(0); v = dif.values
+    bs = [np.mean(rng.choice(v, len(v), True)) for _ in range(2000)] if len(v) > 1 else [np.nan]
+    return np.percentile(bs, 2.5), np.percentile(bs, 97.5)
+DmA = {}
+for m in ["4ch", "EOG"]:
+    for b in (20, 40):
+        a = R[(R.montage == m) & (R.strat == "A") & (R.budget == b)].set_index("target").auc
+        d = R[(R.montage == m) & (R.strat == "D") & (R.budget == b)].set_index("target").auc
+        common = a.index.intersection(d.index); dif = (d[common] - a[common]).dropna(); DmA[(m, b)] = dif
+        lo, hi = _adboot(dif)
+        print(f"  {m} b{b}: A={a.mean():.3f} D={d.mean():.3f}  paired D-A n={len(dif)} mean={dif.mean():+.3f} boot95=[{lo:+.3f},{hi:+.3f}]")
+for b in (20, 40):  # difference-in-improvements: does 4ch gain more from calibration than EOG?
+    d4 = DmA[("4ch", b)]; de = DmA[("EOG", b)]; common = d4.index.intersection(de.index)
+    di = (d4[common] - de[common]).dropna(); lo, hi = _adboot(di)
+    print(f"  difference-in-improvements (4ch D-A) minus (EOG D-A) b{b}: n={len(di)} mean={di.mean():+.3f} boot95=[{lo:+.3f},{hi:+.3f}]")
 
 # learning-curve plots
 fig, ax = plt.subplots(1, 2, figsize=(13, 5))

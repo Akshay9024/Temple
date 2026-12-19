@@ -170,5 +170,42 @@ def fix():
     print("[fix] done. Re-verify with: phase6a2_integrity.py cache")
 
 
+def cue():
+    """Timestamp-derived cue structure (§10.3(3)), reported as TWO separate quantities per window:
+      (i) cue OCCURRENCE by window end  = cue timestamp <= window-end time;
+      (ii) cue INCLUSION inside window  = window-start <= cue timestamp < window-end.
+    Model A positive [onset-0.5, onset); Model B positive [onset-0.75, onset-0.25); eval = the frozen
+    Phase-6A h=250 matched-pair decision windows [end-0.5, end). Reads events only; no model, no EEG."""
+    import phase6a as QA
+    subs = [f"sub-{i:02d}" for i in range(2, 26)]
+    rts = []
+    for s in subs:
+        for run in (1, 2):
+            ev = P.events(s, run)
+            for ti, g in ev.groupby("trial_index"):
+                if ti in ("n/a", "trial_type"):
+                    continue
+                c = g[g.trial_type == "repetition_cue"].onset; w = g[g.trial_type == "repetition_word"].onset
+                if len(c) and len(w):
+                    rts.append(float(w.min()) - float(c.iloc[0]))
+    rt = np.array(rts)
+    # training positives: window end = onset - PAD; cue_rel = onset - cue = RT
+    A_in = float(np.mean(rt <= 0.5)); A_end = float(np.mean(rt >= 0.0))            # A: [onset-0.5, onset)
+    B_in = float(np.mean((rt > 0.25) & (rt <= 0.75))); B_end = float(np.mean(rt >= 0.25))  # B: [onset-0.75, onset-0.25)
+    ev_in = ev_end = ev_n = 0
+    for s in subs:
+        for f, sl in QA.match_pairs(QA.trials(s), 0.250):
+            for cue_t, end in [(f[1], f[1] + f[3] - 0.25), (sl[1], sl[1] + f[3] - 0.25)]:
+                ev_n += 1; ev_end += int(cue_t <= end); ev_in += int(end - 0.5 <= cue_t < end)
+    print("#### Timestamp-derived cue structure (occurrence-by-end vs inclusion-inside, reported separately) ####")
+    print(f"  training trials (runs1+2, n={len(rt)}):")
+    print(f"    Model A positive [onset-500,0)ms : cue-inside={A_in*100:.0f}%  cue-occurred-by-end={A_end*100:.0f}%")
+    print(f"    Model B positive [onset-750,-250)ms: cue-inside={B_in*100:.0f}%  cue-occurred-by-end={B_end*100:.0f}%")
+    print(f"  eval windows (h=250 matched pairs, fast+slow, n={ev_n}):")
+    print(f"    decision window [end-500,end)ms  : cue-inside={100*ev_in/ev_n:.0f}%  cue-occurred-by-end={100*ev_end/ev_n:.0f}%")
+    print("  (cue INCLUSION is what lets Model B lean on the cue ERP; on cue-matched eval windows it is ~equal for")
+    print("   fast and slow, so that shortcut cancels. Measured timestamps only; no ERP-causation claim.)")
+
+
 if __name__ == "__main__":
-    {"cache": cache, "dq2": dq2, "fix": fix, "cache_all": cache_all}[sys.argv[1] if len(sys.argv) > 1 else "cache"]()
+    {"cache": cache, "dq2": dq2, "fix": fix, "cache_all": cache_all, "cue": cue}[sys.argv[1] if len(sys.argv) > 1 else "cache"]()

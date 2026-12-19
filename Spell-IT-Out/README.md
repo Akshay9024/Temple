@@ -22,7 +22,9 @@ clipping is established; Strategy-C leak fixed in place (C≈D). One corrected t
 Spell-IT-Out/
   README.md         this file
   FINDINGS.md       measured results, all phases
-  scripts/          analysis scripts (run with conda env `temple`, python -I)
+  scripts/          analysis scripts (run from this dir with conda env `temple`; the multi-module scripts
+                    — phase6a/6b, phase5b_audit, phase6a2_integrity — need the scripts dir on sys.path, so do
+                    NOT use `python -I` for those, it drops the script dir and breaks the sibling imports)
     spell_events.py / spell_eeg.py / spell_feasibility.py / spell_verify.py
     spell_phase2.py / spell_phase2_audit.py / spell_phase3.py / spell_phase1_rt.py
     phase4_extract.py (+ fast/fast2/extract_list) / phase4_analyze.py

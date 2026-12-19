@@ -8,6 +8,7 @@ participants with features: 25 -> ['sub-01', 'sub-02', 'sub-03', 'sub-04', 'sub-
   EEG-4ch vs fixation    n=25  mean=0.742 median=0.742 IQR=[0.687,0.794] boot95=[0.710,0.775]
   EEG-4ch vs anticip     n=25  mean=0.703 median=0.709 IQR=[0.624,0.789] boot95=[0.662,0.746]
   cue-occurrence (diag)  n=25  mean=1.000 median=1.000 IQR=[1.000,1.000] boot95=[1.000,1.000]
+  EEG-4ch within pooled (thr 0.5): acc=0.687 bacc=0.671 sens=0.621 spec=0.721 F1=0.574
 
 ################ PHASE 2 CROSS-PARTICIPANT LOSO ################
   LOSO AUROC EEG-4ch     n=24  mean=0.520 median=0.512 IQR=[0.470,0.576] boot95=[0.475,0.562]
@@ -23,6 +24,13 @@ participants with features: 25 -> ['sub-01', 'sub-02', 'sub-03', 'sub-04', 'sub-
    4ch - 2ch              n=25 mean=+0.081 boot95=[+0.056,+0.107]
    EEG - EOG              n=25 mean=-0.016 boot95=[-0.056,+0.020]
    EEG+EOG - EOG          n=25 mean=+0.056 boot95=[+0.037,+0.077]
+
+  paired CROSS-participant (LOSO) AUROC diffs (participant-bootstrap 95% CI of mean diff; same 24 folds):
+   EOG - 4ch        n=24 mean=+0.086 boot95=[+0.021,+0.148]
+   EOG - 2ch        n=24 mean=+0.061 boot95=[-0.027,+0.154]
+   EEG+EOG - EOG    n=24 mean=+0.025 boot95=[-0.006,+0.057]
+   4ch - 2ch        n=24 mean=-0.025 boot95=[-0.082,+0.028]
+   within-cross(4ch)  n=24 mean=+0.204 boot95=[+0.152,+0.263]
 
 ################ FIXED-CUE within-participant (RT<0.75 soon); single-class -> NaN ################
   class availability (soon,later) per participant: {'sub-01': (60, 0), 'sub-02': (58, 2), 'sub-03': (47, 13), 'sub-04': (22, 38), 'sub-05': (60, 0), 'sub-06': (33, 27), 'sub-07': (41, 19), 'sub-08': (56, 3), 'sub-09': (17, 43), 'sub-10': (46, 14), 'sub-11': (38, 22), 'sub-12': (19, 41), 'sub-13': (11, 49), 'sub-14': (40, 19), 'sub-15': (23, 37), 'sub-16': (26, 34), 'sub-17': (54, 6), 'sub-18': (43, 17), 'sub-19': (54, 6), 'sub-20': (54, 5), 'sub-21': (60, 0), 'sub-22': (53, 7), 'sub-23': (51, 9), 'sub-24': (13, 47), 'sub-25': (53, 7)}

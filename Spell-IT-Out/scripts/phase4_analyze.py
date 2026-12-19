@@ -85,6 +85,7 @@ allbase = pd.concat(base.values(), ignore_index=True)
 print("\n################ PHASE 2 WITHIN-PARTICIPANT (nested LORO) ################")
 WcfgA = {"EEG-4ch": F4, "EEG-2ch": F2, "EOG-only": FEOG, "EEG+EOG": FALL}
 Wres = {c: {} for c in WcfgA}; Wsub = {"vs_fix": {}, "vs_ant": {}}; cueocc = {}
+pool4_oof = []; pool4_y = []
 for s in subs:
     d = base[s]
     for c, cols in WcfgA.items():
@@ -93,11 +94,15 @@ for s in subs:
         if c == "EEG-4ch":
             fe = d.wtype.isin(["pos", "easy"]).values; fa = d.wtype.isin(["pos", "anticip"]).values
             Wsub["vs_fix"][s] = auc(d.label.values[fe], oof[fe]); Wsub["vs_ant"][s] = auc(d.label.values[fa], oof[fa])
+            m = np.isfinite(oof); pool4_oof.append(oof[m]); pool4_y.append(d.label.values[m])
     cueocc[s] = auc(d.label.values, d.cue_occurred.values)
 for c in WcfgA:
     agg(f"AUROC {c}", Wres[c])
 agg("EEG-4ch vs fixation", Wsub["vs_fix"]); agg("EEG-4ch vs anticip", Wsub["vs_ant"])
 agg("cue-occurrence (diag)", cueocc)
+mp = metrics(np.concatenate(pool4_y), np.concatenate(pool4_oof))
+print(f"  EEG-4ch within pooled (thr 0.5): acc={mp['acc']:.3f} bacc={mp['bacc']:.3f} "
+      f"sens={mp['sens']:.3f} spec={mp['spec']:.3f} F1={mp['F1']:.3f}")
 
 # ================= PHASE 2 — cross-participant LOSO (sub-02..25; sub-01 separate) =================
 print("\n################ PHASE 2 CROSS-PARTICIPANT LOSO ################")
@@ -124,6 +129,23 @@ def paired(a, b, name):
 paired("EEG-4ch", "EEG-2ch", "4ch - 2ch")
 paired("EEG-4ch", "EOG-only", "EEG - EOG")
 paired("EEG+EOG", "EOG-only", "EEG+EOG - EOG")
+
+# paired CROSS-participant (LOSO) differences, identical participant folds (own RNG -> reproducible)
+print("\n  paired CROSS-participant (LOSO) AUROC diffs (participant-bootstrap 95% CI of mean diff; same 24 folds):")
+rng2 = np.random.default_rng(0)
+def paired_loso(da, db, name):
+    el = [s for s in pool if not np.isnan(da[s]) and not np.isnan(db[s])]
+    dif = np.array([da[s] - db[s] for s in el])
+    bs = [np.mean(rng2.choice(dif, len(dif), True)) for _ in range(2000)]
+    print(f"   {name:16} n={len(el)} mean={dif.mean():+.3f} boot95=[{np.percentile(bs,2.5):+.3f},{np.percentile(bs,97.5):+.3f}]")
+paired_loso(Lres["EOG-only"], Lres["EEG-4ch"], "EOG - 4ch")
+paired_loso(Lres["EOG-only"], Lres["EEG-2ch"], "EOG - 2ch")
+paired_loso(Lres["EEG+EOG"], Lres["EOG-only"], "EEG+EOG - EOG")
+paired_loso(Lres["EEG-4ch"], Lres["EEG-2ch"], "4ch - 2ch")
+elw = [s for s in pool if not np.isnan(Wres["EEG-4ch"][s]) and not np.isnan(Lres["EEG-4ch"][s])]
+difw = np.array([Wres["EEG-4ch"][s] - Lres["EEG-4ch"][s] for s in elw])
+bsw = [np.mean(rng2.choice(difw, len(difw), True)) for _ in range(2000)]
+print(f"   within-cross(4ch)  n={len(elw)} mean={difw.mean():+.3f} boot95=[{np.percentile(bsw,2.5):+.3f},{np.percentile(bsw,97.5):+.3f}]")
 
 # ================= FIXED-CUE (supplementary) within-participant =================
 print("\n################ FIXED-CUE within-participant (RT<0.75 soon); single-class -> NaN ################")
