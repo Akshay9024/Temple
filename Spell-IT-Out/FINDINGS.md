@@ -109,6 +109,39 @@ No.** The isolated-window AUROC (0.71–0.75) does **not** translate: at deploya
 rates (≤2/min) sensitivity is **~4–7 %**, and the few detections lead onset by a median of only
 76 ms. Window-classification accuracy ≠ deployable event detection.
 
+## 9. Phase 5B — continuous-replay validation audit (proper frozen thresholds)
+Fixes Phase 5's operating-point caveat: thresholds are selected on **out-of-fold calibration
+streams** (run1→run2 and run2→run1, preprocessing fit within each fold) maximizing event
+sensitivity subject to FA/min ≤ {0.5,1,2}, then **frozen** and applied to run 3. EMA/refractory
+unchanged. Includes a disabled-detector reference.
+
+- **Part 1 reconciled:** 480 onsets; recording 280.2 min = speech 177.3 + positive 4.0 +
+  warm-up 2.0 + **eligible negative 96.8 min** (fixation 11.3 / listening 35.5 / preparation 5.2 /
+  other ~44.8). (`phase5b_part1.csv`)
+- **Part 3 — frozen thresholds on run 3 (held-out):**
+  | model | target | achieved FA/min | recall (hits/480) | precision |
+  |---|---|---|---|---|
+  | 4ch scratch | 0.5 | 0.36 | 0.013 | 0.15 |
+  | 4ch scratch | 1.0 | 0.73 | 0.027 | 0.16 |
+  | 4ch scratch | 2.0 | 1.72 | 0.052 | 0.13 |
+  | EOG-only | 2.0 | 2.07 | 0.067 | 0.14 |
+
+  Achieved FA/min tracks the targets (thresholds generalize), but **recall is 1–7 %** and
+  **precision ~13–16 %** (most alerts are false).
+- **Part 4 — counts (4ch, target 2 FA/min):** 480 onsets → **25 hits / 455 misses**;
+  hits ≥50 ms=17, ≥100 ms=11, ≥200 ms=4, ≥300 ms=2; **15/24 participants get zero hits**.
+  Hit-conditioned warning median 57–71 ms (IQR ~30–109).
+- **Part 5 — FA by period (target 2):** fixation 1.60/min, **listening 1.83/min**, preparation
+  0.39/min, other 1.81/min; total 1.72/min; unmatched alarms 1.80 per total recording minute.
+- **Part 6 — latency/causality:** computation 1.93 ms/update (p95 2.46, p99 4.49); causality
+  verified (window ends ≤ decision time; streaming feats == training feats, Δ=0); annotations used
+  only for offline scoring. **Crucially, the ~57–71 ms "warning" is mostly the EMA smoothing delay
+  (~58 ms) + filter group delay — true physiological lead is near zero.**
+
+**Conclusion (confirmed, stronger than Phase 5):** with proper, non-test-tuned thresholds the
+detector gives **1–7 % recall at ≤2 FA/min, zero hits for 15/24 participants**, and no genuine
+lead time. The calibrated window-classifier is **not** a useful continuous early-warning detector.
+
 ## Interpretation discipline (held throughout)
 Cue-occurrence AUROC 1.0 shows the task is temporally confounded; it does NOT prove the
 classifier learned only cue timing. A CI spanning 0 means not-distinguishable, not
