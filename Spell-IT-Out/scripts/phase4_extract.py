@@ -2,7 +2,7 @@
 Writes per-participant Phase-2 and fixed-cue feature CSVs + a verification log. No modeling here.
 Frozen pipeline: causal per-window filtering (3 s pre-context, sosfilt_zi init), WIN=0.5 s.
 """
-import sys, json, traceback, urllib.request
+import os, sys, json, traceback, urllib.request
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -12,8 +12,30 @@ import mne
 BASE = Path("/Volumes/Ak_T7/Temple/data/spellitout")
 FEAT = BASE / "phase4" / "features"; FEAT.mkdir(parents=True, exist_ok=True)
 LOG = BASE / "phase4" / "verify_log.csv"
-URLS = json.load(open("/private/tmp/claude-501/s/346710092405/scratchpad/ds008968_all_urls.json"))
+# Download URLs are optional: the raw is already local, so (re)download is a no-op. Load the list if present,
+# else {}. Do NOT fail import on a missing scratchpad file (prevents a hard import-time dependency). Override
+# with env DS008968_URLS.
+_URLJSON = os.environ.get("DS008968_URLS", "/private/tmp/claude-501/s/346710092405/scratchpad/ds008968_all_urls.json")
+URLS = json.load(open(_URLJSON)) if os.path.exists(_URLJSON) else {}
 CH = ["FCz", "Cz", "C3", "C4", "EOG"]; WIN, CTX, DEC = 0.5, 3.0, 0.25
+
+
+def raw_mtime(sub):
+    """Max mtime of the participant's run .eeg files (for stale-cache provenance)."""
+    d = BASE / "sub-01" if sub == "sub-01" else BASE / "raw" / sub
+    ms = [os.path.getmtime(p) for p in d.glob(f"{sub}_ses-01_task-overt_run-0*_eeg.eeg")]
+    return max(ms) if ms else 0.0
+
+
+def cache_fresh(sub, *cache_files):
+    """True iff every cache exists AND is newer than the raw (guards against stale-cache reuse)."""
+    rm = raw_mtime(sub)
+    return all(f.exists() and f.stat().st_size > 0 and os.path.getmtime(f) >= rm for f in cache_files)
+
+
+def atomic_to_csv(df, path):
+    """Write then os.replace, so a cache file is never left half-written."""
+    tmp = Path(str(path) + ".tmp"); df.to_csv(tmp, index=False); os.replace(tmp, path)
 
 
 def raw_dir(sub):
@@ -117,12 +139,12 @@ def extract_participant(sub):
 def extract_and_save(sub):
     """Process-pool worker: extract one participant, write CSVs, return verify log."""
     p2f = FEAT / f"{sub}_p2.csv"; p5f = FEAT / f"{sub}_p5.csv"
-    if p2f.exists() and p5f.exists():
+    if cache_fresh(sub, p2f, p5f):                       # skip only if caches are newer than the raw
         return dict(sub=sub, status="skip")
     try:
         p2, p5, vlog = extract_participant(sub)
         if p2 is not None:
-            p2.to_csv(p2f, index=False); p5.to_csv(p5f, index=False)
+            atomic_to_csv(p2, p2f); atomic_to_csv(p5, p5f)
         return vlog
     except Exception:
         import traceback
@@ -136,13 +158,13 @@ def main(subs):
     done = {l["sub"] for l in logs}
     for sub in subs:
         p2f = FEAT / f"{sub}_p2.csv"; p5f = FEAT / f"{sub}_p5.csv"
-        if p2f.exists() and p5f.exists():
-            print(f"[skip] {sub} already extracted", flush=True); continue
+        if cache_fresh(sub, p2f, p5f):
+            print(f"[skip] {sub} caches fresh (newer than raw)", flush=True); continue
         try:
             print(f"[extract] {sub} ...", flush=True)
             p2, p5, vlog = extract_participant(sub)
             if p2 is not None:
-                p2.to_csv(p2f, index=False); p5.to_csv(p5f, index=False)
+                atomic_to_csv(p2, p2f); atomic_to_csv(p5, p5f)
             logs = [l for l in logs if l.get("sub") != sub] + [vlog]
             pd.DataFrame(logs).to_csv(LOG, index=False)
             print(f"[done] {sub}: {vlog}", flush=True)

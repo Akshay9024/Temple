@@ -60,12 +60,15 @@ def timeline(ev):
     for ti, g in ev.groupby("trial_index"):
         if ti == "n/a": continue
         c = g[g.trial_type == "repetition_cue"].onset; w = g[g.trial_type == "repetition_word"].onset
-        f = g[g.trial_type == "fixation"]; lc = g[g.phase == "sentence_listening"].onset
+        f = g[g.trial_type == "fixation"]; lcf = g[g.phase == "sentence_listening"]
         te = g[g.trial_type == "trial_end"].onset
         if len(c) == 0 or len(w) == 0: continue
         cue = float(c.iloc[0]); on = float(w.min()); tgt.append(on)
         if len(f): fo = float(f.onset.iloc[0]); fix.append((fo, fo+float(f.duration.iloc[0])))  # annotated duration (~2.0 s), not a 1.5 s guess
-        if len(lc): lis.append((float(lc.min()), float(lc.max())))
+        if len(lcf):  # listening: audio onset -> last listening_WORD onset+duration (not the long listening_cue, not just onset)
+            lo = pd.to_numeric(lcf.onset); lw = lcf[lcf.trial_type == "listening_word"]
+            wend = float((pd.to_numeric(lw.onset) + pd.to_numeric(lw.duration, errors="coerce").fillna(0.0)).max()) if len(lw) else float(lo.max())
+            lis.append((float(lo.min()), wend))
         prep.append((cue, on))                               # [cue, onset): preparation (non-speech)
         end = float(te.iloc[0]) if len(te) else on+5
         speech.append((on, end))                             # ongoing speech -> excluded

@@ -1,4 +1,8 @@
-"""Phase 5B report — frozen-threshold operating points, counts, FA by period, latency decomposition."""
+"""Phase 5B report — frozen-threshold operating points, counts, FA by period, latency decomposition.
+NOTE (Phase 6B.1): FA-by-period here reads the legacy phase5b_results.csv (pre-listening-endpoint-fix
+categorisation) against phase5b_part1.csv exposure. For the authoritative, self-consistent FA-by-period
+(same corrected fixation/listening masks for both FA and exposure), use `phase5b_audit.py report`
+(P0/P2, phase5b_audit_rescore.csv). This script is retained for the latency/operating-point decomposition."""
 from pathlib import Path
 import numpy as np
 import pandas as pd

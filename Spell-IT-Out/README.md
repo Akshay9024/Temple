@@ -10,8 +10,12 @@ Phase 5/5B = continuous replay + scoring audit; Phase 6A = cue-matched validatio
 (advance-warning) training, supplementary to the assignment's −500→0 ms task. All run-3 analyses are
 **exploratory** (not a pre-registered confirmatory test). **Integrity note (§10.2):** a stale sub-16/25
 feature cache (earlier partial download + resumable-skip) was found and corrected (stale copies kept as
-`features/*_p2.csv.stale` / `*_p5.csv.stale`); all 25 caches now verify bit-identical to the current raw, and
-affected analyses (Ph 4B/4C/5B/6A/6B) were regenerated. One corrected target-run-3 leak (Strategy-C λ, §10.1(4)).
+`features/*_p2.csv.stale` / `*_p5.csv.stale`); all 25 p2+p5 caches now verify against current raw (keys/labels/
+metadata ok, max|Δ|≈1e-14), and affected analyses (Ph 4B/4C/5B/6A/6B) were regenerated. The extractor's
+import-time scratchpad-URL dependency is removed and it now re-extracts when the raw is newer than the cache.
+**Phase 6B.1 audit (§10.3):** Phase-6A/6B macro values were single-participant-cluster artifacts (pooled 6A
+0.564 ≈ chance, 6B ΔB−A −0.027 ≈ 0); cohort DQ shows sub-13 (not sub-16) has the most transients and no
+clipping is established; Strategy-C leak fixed in place (C≈D). One corrected target-run-3 leak (Strategy-C λ, §10.1(4)).
 
 ## Folder map
 ```

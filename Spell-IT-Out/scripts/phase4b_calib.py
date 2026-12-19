@@ -44,12 +44,14 @@ def pop_model(Xtr, ytr, gtr):
     return sc, lr
 
 
-def adapt(Xcal, ycal, w, b, lam):
+def adapt(Xcal, ycal, w, b, lam):  # class-weighted (Phase 4C fix; population LR is class-balanced)
     off = Xcal @ w + b; y = 2*ycal-1
+    n1 = ycal.sum(); n0 = len(ycal)-n1
+    sw = np.where(ycal == 1, len(ycal)/(2*max(n1, 1)), len(ycal)/(2*max(n0, 1))); sw = sw/sw.sum()
     def f(th):
         dw = th[:-1]; db = th[-1]; z = off + Xcal@dw + db
-        l = np.mean(np.logaddexp(0, -y*z)) + lam*np.sum(dw**2)
-        s = -y*sig(-y*z); g = np.append(Xcal.T@s/len(y) + 2*lam*dw, np.mean(s))
+        l = np.sum(sw*np.logaddexp(0, -y*z)) + lam*np.sum(dw**2)
+        s = -sw*y*sig(-y*z); g = np.append(Xcal.T@s + 2*lam*dw, np.sum(s))
         return l, g
     r = minimize(f, np.zeros(Xcal.shape[1]+1), jac=True, method="L-BFGS-B")
     return r.x[:-1], r.x[-1]
@@ -63,25 +65,11 @@ def cal_mask(df, trials_b):
     key = set(trials_b); return df.apply(lambda r: (r.run, r.trial) in key, axis=1).values
 
 
-# pick lambda for C on source pseudo-targets (full budget), once
-def pick_lambda(cols):
-    cand = [0.1, 1, 10, 100]; scores = {c: [] for c in cand}
-    for pt in pool[:8]:
-        src = [s for s in pool if s != pt]
-        Xtr = pd.concat([base[s] for s in src]); g = Xtr["sub"].values
-        sc, lr = pop_model(Xtr[cols].values, Xtr.label.values, g)
-        cal = base[pt][base[pt].run.isin([1, 2])]; te = base[pt][base[pt].run == 3]
-        Xc = sc.transform(cal[cols].values); Xt = sc.transform(te[cols].values)
-        for lam in cand:
-            dw, db = adapt(Xc, cal.label.values, lr.coef_[0], lr.intercept_[0], lam)
-            p = sig(Xt@lr.coef_[0] + lr.intercept_[0] + Xt@dw + db)
-            scores[lam].append(auc(te.label.values, p))
-    best = max(cand, key=lambda c: np.nanmean(scores[c]))
-    return best
-
-
-LAM = {m: pick_lambda(cols) for m, cols in MONT.items()}
-print("selected adaptation lambda (on source):", LAM, flush=True)
+# Adaptation lambda is FIXED at 0.1 (NO target-run-3 selection). This removes the old leaky `pick_lambda`
+# (which scored on run-3 of sub-02..09). The nested source-only selection (phase4c_nested.py) returns
+# lambda*=0.1 for all 24 targets, so 0.1 is also the nested choice. No hyperparameter search here.
+LAM = {m: 0.1 for m in MONT}
+print("adaptation lambda (fixed, no run-3 selection):", LAM, flush=True)
 
 rows = []
 for m, cols in MONT.items():
